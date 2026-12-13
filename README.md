@@ -1,4 +1,4 @@
-# Redmine 现场巡检移动端客户端 (Flutter · Android)
+# Redmine 现场巡检移动端客户端 (Android/iOS)
 
 参考 OpenRedmine 多服务器架构与 Redmine REST API 设计，专为工程现场巡检打造：
 
