@@ -67,8 +67,9 @@ jobs:
         run: rm -f android/upload-keystore.jks android/key.properties
 
       - name: Stage versioned APK
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          TAG_NAME="${GITHUB_EVENT_INPUTS_TAG:-${GITHUB_REF_NAME}}"
           mkdir -p dist-release
           cp build/app/outputs/flutter-apk/app-release.apk "dist-release/redmine-field-${TAG_NAME}-android.apk"
 
@@ -102,8 +103,9 @@ jobs:
         run: flutter build ios --release --no-codesign --no-pub
 
       - name: Package unsigned IPA
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          TAG_NAME="${GITHUB_EVENT_INPUTS_TAG:-${GITHUB_REF_NAME}}"
           mkdir -p build/ios/ipa/Payload dist-release
           cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
           (cd build/ios/ipa && zip -r -y redmine-field-unsigned.ipa Payload)
