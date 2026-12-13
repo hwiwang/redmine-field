@@ -1,6 +1,6 @@
 # Redmine Field 开发手册 (Development Guide)
 
-本文档面向参与 `redmine-field` 维护与二次开发的工程师，系统说明技术栈选型、分层架构、本地 SQLite 存储设计、Redmine 服务端适配机制（含非管理员权限回退与 422 校验学习）、双模语音与图像处理管线以及测试规范。
+本文档面向参与 `redmine-field` 维护与二次开发的工程师，系统说明技术栈选型、分层架构、**Web (PWA) / Android / iOS 三端适配机制**、本地 SQLite 存储设计、Redmine 服务端适配策略、双模语音与图像处理管线以及测试规范。
 
 ---
 
@@ -8,19 +8,25 @@
 
 | 领域 | 选型 | 版本约束 | 用途说明 |
 | :--- | :--- | :--- | :--- |
-| **UI 框架** | Flutter / Material 3 | Dart `^3.14.3` | 跨平台 UI 渲染，支持深浅色与紧凑移动端布局 |
+| **UI 框架** | Flutter / Material 3 | Dart `^3.14.3` | 跨平台 UI 渲染，覆盖 Web (PWA)、Android 与 iOS |
 | **状态管理** | `flutter_riverpod` | `^2.6.1` | 响应式状态管理、服务注入与测试环境覆写（`ProviderScope`） |
-| **网络请求** | `dio` | `^5.7.0` | REST API 调用、二进制流上传下载、自签名证书放行配置 |
-| **本地数据库** | `sqflite` / `sqflite_common_ffi` | `^2.4.1` | 持久化服务器凭据、元数据缓存、表单 Schema 与离线草稿队列 |
+| **网络请求** | `dio` | `^5.7.0` | REST API 调用、二进制流上传下载、跨平台 HTTP 适配器与 Web 动态代理 |
+| **本地数据库** | `sqflite` / `sqflite_common_ffi_web` / `sqflite_common_ffi` | `^2.4.1` / `^1.0.0` | 原生端 SQLite + Web 端 IndexedDB SQLite WASM 持久化存储 |
 | **键值配置** | `shared_preferences` | `^2.3.5` | 语言偏好、水印开关、语音转写模式及 API 配置 |
-| **图像采集与处理** | `image_picker`、`flutter_image_compress`、`image` | `^1.1.2` / `^2.3.0` / `^4.5.2` | 系统拍照/Photo Picker 选图、EXIF 旋转校正、压图与标注合成 |
+| **图像采集与处理** | `image_picker`、`flutter_image_compress`、`image` | `^1.1.2` / `^2.3.0` / `^4.5.2` | 系统拍照/选图、EXIF 旋转校正、压图与标注合成 |
 | **语音识别** | `speech_to_text`、`record` | `^7.0.0` / `^6.0.0` | 系统原生实时语音识别 + 云端 Whisper/Gemini 录音采集 |
 
 ---
 
-## 2. 分层架构与模块职责
+## 2. 分层架构与跨平台隔离设计
 
-项目采用单向依赖的四层架构（`UI -> Providers / Services -> Data -> Utils`）：
+项目采用单向依赖的四层架构（`UI -> Providers / Services -> Data -> Utils`），并通过 Dart 条件导入（`if (dart.library.html)`）隔离 Web 与原生端（Android/iOS）的底层差异，确保修改 Web 适配逻辑不影响移动原生端：
+
+| 抽象能力 | 原生实现（Android / iOS） | Web (PWA) 实现 |
+| :--- | :--- | :--- |
+| **HTTP 底层适配器** | `lib/data/api/http_adapter_io.dart`（`IOHttpClientAdapter`，支持 `allowUnsafeSsl` 自签名证书放行） | `lib/data/api/http_adapter_web.dart`（空实现，由浏览器与 Nginx 代理处理 TLS） |
+| **SQLite 数据库工厂** | `lib/data/local/db_factory_io.dart`（默认原生 `sqflite` 工厂） | `lib/data/local/db_factory_web.dart`（`databaseFactory = databaseFactoryFfiWeb`） |
+| **本地文件存储** | `lib/services/local_file_store_io.dart`（磁盘文件系统读写） | `lib/services/local_file_store_web.dart`（内存/虚拟存储适配） |
 
 ```text
 ┌─────────────────────────────────────────────────────────────┐
@@ -32,14 +38,16 @@
 │  State & Service Layer (lib/providers/, lib/services/)      │
 │  - app_providers.dart      全局状态、当前服务器、同步触发器     │
 │  - outbox_sync_service.dart 离线草稿上传与附件 token 断点续传  │
+│  - local_file_store_*.dart  跨平台本地照片/附件读写封装        │
 │  - photo_processor.dart     压图、EXIF 校正、标注与水印渲染    │
 │  - voice_input_service.dart 本地 STT 与云端 Whisper/Gemini 调度│
 └──────────────────────────────┬──────────────────────────────┘
                                │
 ┌──────────────────────────────▼──────────────────────────────┐
 │  Data Layer (lib/data/api/, lib/data/local/, lib/data/models/)│
-│  - redmine_api_client.dart  Redmine REST API + HTML 表单抓取  │
+│  - redmine_api_client.dart  Redmine REST API + Web 代理路由   │
 │  - app_database.dart        SQLite 建表、CRUD 与缓存隔离      │
+│  - db_factory_*.dart        IO / Web 数据库工厂初始化         │
 │  - redmine_models.dart      不可变模型与字段推断算法          │
 │  - app_settings.dart        应用全局设置模型                  │
 └──────────────────────────────┬──────────────────────────────┘
@@ -56,11 +64,16 @@
 
 ## 3. 核心业务机制设计
 
-### 3.1 多服务器与鉴权策略 (`RedmineApiClient`)
+### 3.1 多服务器路由与鉴权策略 (`RedmineApiClient`)
 - 每个服务器配置（`ServerConnection`）支持两种鉴权方式：
   1. **API Key 模式**：在请求头附加 `X-Redmine-API-Key: <apiKey>`（推荐，免暴露登录密码）。
   2. **Basic Auth 模式**：生成 `Authorization: Basic <base64(username:password)>` 请求头。
-- 当开启 `allowUnsafeSsl = true` 时，通过自定义 `IOHttpClientAdapter` 放行自签名证书，适配企业内网自建 HTTPS 站点。
+- **Android / iOS 原生端（`!kIsWeb`）**：
+  - 直接请求 `server.normalizedBaseUrl`。
+  - 当开启 `allowUnsafeSsl = true` 时，通过自定义 `IOHttpClientAdapter` 放行自签名证书，适配企业内网自建 HTTPS 站点。
+- **Web (PWA) 端（`kIsWeb`）**：
+  - 若配置的 `baseUrl` 为外部站点（非当前站点 `Uri.base.origin` 且不包含 `/redmine-proxy`），客户端自动将 `Dio.options.baseUrl` 重写为 `<Uri.base.origin>/redmine-proxy`，同时注入请求头 `X-Redmine-Target: <server.normalizedBaseUrl>`。
+  - Nginx 接收 `/redmine-proxy/<path>` 请求后，根据 `X-Redmine-Target` 动态路由至对应 Redmine 服务器（支持带子路径的目标地址，如 `https://redmine.ctci.com/shssbr`），从而在浏览器端无 CORS 报错地支持任意数量的不同 Redmine 实例。
 
 ### 3.2 非管理员权限回退（HTML 表单 Schema 解析）
 Redmine 默认仅允许管理员调用 `GET /custom_fields.json`；普通巡检人员调用该接口会收到 `HTTP 403`。为保证普通账号仍能正确渲染必填星号（`*`）和下拉列表选项，客户端采用三级降级策略：
@@ -86,7 +99,7 @@ Redmine 默认仅允许管理员调用 `GET /custom_fields.json`；普通巡检�
 
 ## 4. 本地 SQLite 数据库结构 (`lib/data/local/app_database.dart`)
 
-数据库文件名为 `redmine_field.db`（当前 Schema `version: 1`），包含 5 张核心数据表：
+数据库文件名为 `redmine_field.db`（当前 Schema `version: 1`），在 Android/iOS 中落盘于应用私有 SQLite 目录，在 Web 端通过 `sqflite_common_ffi_web` 持久化至浏览器 IndexedDB（`sqflite_databases`），包含 5 张核心数据表：
 
 | 表名 | 主键 | 存储内容 |
 | :--- | :--- | :--- |
@@ -98,7 +111,18 @@ Redmine 默认仅允许管理员调用 `GET /custom_fields.json`；普通巡检�
 
 ---
 
-## 5. 双平台原生配置要点
+## 5. 三端平台配置要点（Web / Android / iOS）
+
+### Web (PWA + Nginx 动态代理)
+- **动态多目标反向代理（`nginx.conf`）：**
+  - 使用 `map $http_x_redmine_target $dynamic_redmine_upstream` 校验并提取合法的 `http(s)://...` 目标地址；若请求未提供 `X-Redmine-Target`，回退至容器环境变量 `REDMINE_UPSTREAM`。
+  - 在 `location /redmine-proxy/` 中对常规响应和 `OPTIONS` 预检请求均放行 `X-Redmine-Target`、`Authorization`、`X-Redmine-API-Key` 等请求头，并开启 `proxy_ssl_verify off;` 兼容自签名证书站点。
+  - `Dockerfile` 启动时自动将 `/etc/resolv.conf` 中的 DNS 写入 `resolver` 指令，保证动态变量 `proxy_pass` 的域名实时解析正常。
+- **SQLite WASM SharedWorker 运行时：**
+  - `web/sqflite_sw.js` 与 `web/sqlite3.wasm` 必须位于 Web 站点根目录（`flutter build web` 会自动将其复制到 `build/web/`）。
+  - 若缺少 `sqflite_sw.js`，Nginx 的 SPA 兜底规则（`try_files $uri $uri/ /index.html`）会返回 HTML 内容，导致浏览器控制台报 `Uncaught SyntaxError: Unexpected token '<'` 与 `SqfliteFfiWebException()`，使保存服务器配置卡在「保存中...」。
+  - 升级 `sqflite_common_ffi_web` 后可通过 `dart run sqflite_common_ffi_web:setup`（或在 Windows 下直接使用 `dart compile js -O2 -o web/sqflite_sw.js ...` + 下载对应版本 `sqlite3.wasm`）更新这两个文件。
+- **静态产物纳入 Git：** `.gitignore` 已放行 `!/build/web/`，每次修改前端代码后重新执行 `flutter build web --release` 并随源码一起提交，VPS 直接 `git pull` + `docker compose build --no-cache && docker compose up -d --force-recreate` 即可上线。
 
 ### Android (`android/`)
 - **包名与命名空间：** `android/app/build.gradle.kts` 中 `namespace` 与 `applicationId` 均为 `site.pigoc.redmineField`，主入口类位于 `android/app/src/main/kotlin/site/pigoc/redmineField/MainActivity.kt`。
