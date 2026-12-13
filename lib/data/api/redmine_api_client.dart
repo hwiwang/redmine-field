@@ -828,10 +828,46 @@ class RedmineApiClient {
     return null;
   }
 
+  String _resolveAttachmentRequestPath(String urlOrPath) {
+    final trimmed = urlOrPath.trim();
+    if (!kIsWeb) {
+      return trimmed.startsWith('http')
+          ? trimmed
+          : '${server.normalizedBaseUrl}${trimmed.startsWith('/') ? trimmed : '/$trimmed'}';
+    }
+
+    // Web (PWA): keep relative path so Dio routes through /redmine-proxy + X-Redmine-Target.
+    if (!trimmed.startsWith('http')) {
+      return trimmed.startsWith('/') ? trimmed : '/$trimmed';
+    }
+
+    final base = server.normalizedBaseUrl;
+    if (base.isNotEmpty && trimmed.startsWith(base)) {
+      final rest = trimmed.substring(base.length);
+      return rest.startsWith('/') ? rest : '/$rest';
+    }
+
+    final targetUri = Uri.tryParse(trimmed);
+    final baseUri = Uri.tryParse(base);
+    if (targetUri != null &&
+        baseUri != null &&
+        targetUri.host.toLowerCase() == baseUri.host.toLowerCase()) {
+      final basePath = baseUri.path.replaceAll(RegExp(r'/+$'), '');
+      var relPath = targetUri.path;
+      if (basePath.isNotEmpty && relPath.startsWith(basePath)) {
+        relPath = relPath.substring(basePath.length);
+      }
+      if (!relPath.startsWith('/')) {
+        relPath = '/$relPath';
+      }
+      return targetUri.hasQuery ? '$relPath?${targetUri.query}' : relPath;
+    }
+
+    return trimmed;
+  }
+
   Future<Uint8List> downloadAttachmentBytes(String urlOrPath) async {
-    final resolved = urlOrPath.startsWith('http')
-        ? urlOrPath
-        : '${server.normalizedBaseUrl}${urlOrPath.startsWith('/') ? urlOrPath : '/$urlOrPath'}';
+    final resolved = _resolveAttachmentRequestPath(urlOrPath);
     final res = await _dio.get<List<int>>(
       resolved,
       options: Options(responseType: ResponseType.bytes),
