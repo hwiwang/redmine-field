@@ -1,9 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
+import 'http_adapter_io.dart'
+    if (dart.library.html) 'http_adapter_web.dart';
 import '../models/redmine_models.dart';
+import '../../services/local_file_store.dart';
 import '../../utils/redmine_form_schema_parser.dart';
 import '../../utils/redmine_validation_helper.dart';
 
@@ -67,15 +68,9 @@ class RedmineApiClient {
         );
 
     if (dioOverride == null) {
-      _dio.httpClientAdapter = IOHttpClientAdapter(
-        createHttpClient: () {
-          final client = HttpClient();
-          if (server.allowUnsafeSsl) {
-            client.badCertificateCallback =
-                (X509Certificate cert, String host, int port) => true;
-          }
-          return client;
-        },
+      configurePlatformHttpAdapter(
+        _dio,
+        allowUnsafeSsl: server.allowUnsafeSsl,
       );
     }
   }
@@ -861,7 +856,7 @@ class RedmineApiClient {
     String filename, {
     void Function(int sent, int total)? onProgress,
   }) async {
-    final bytes = await File(filePath).readAsBytes();
+    final bytes = await LocalFileStore.readBytes(filePath);
     return uploadBytes(bytes, filename, onProgress: onProgress);
   }
 

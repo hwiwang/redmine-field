@@ -1,9 +1,9 @@
-import 'dart:io';
 import 'package:path/path.dart' as p;
 import '../data/api/redmine_api_client.dart';
 import '../data/local/app_database.dart';
 import '../data/models/redmine_models.dart';
 import '../utils/redmine_validation_helper.dart';
+import 'local_file_store.dart';
 
 class SyncProgress {
   final int current;
@@ -59,7 +59,7 @@ class OutboxSyncService {
               .add(UploadedFileToken(token: cachedToken, filename: filename));
           continue;
         }
-        if (!await File(localPath).exists()) {
+        if (!await LocalFileStore.exists(localPath)) {
           throw Exception('本地照片已不存在: $filename');
         }
         final uploaded = await client.uploadFile(localPath, filename);

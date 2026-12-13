@@ -1,12 +1,13 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:uuid/uuid.dart';
 import '../data/models/app_settings.dart';
+import 'local_file_store.dart';
 
 class VoiceSessionResult {
   final String text;
@@ -40,7 +41,7 @@ class VoiceInputService {
         onError: (err) => onError(err.errorMsg),
       );
       if (!ok) {
-        onError('当前手机未启用系统语音识别服务，可在「设置 → 语音输入」中配置云端语音转写，或直接使用键盘麦克风。');
+        onError('当前设备或浏览器未启用系统语音识别服务，可在「设置 → 语音输入」中配置云端语音转写。');
         return false;
       }
       _speechInitialized = true;
@@ -90,9 +91,25 @@ class VoiceInputService {
   }) async {
     final granted = await _recorder.hasPermission();
     if (!granted) {
-      onError('缺少麦克风录音权限，请在系统设置中允许访问麦克风。');
+      onError('缺少麦克风录音权限，请在系统或浏览器设置中允许访问麦克风。');
       return false;
     }
+
+    if (kIsWeb) {
+      const virtualPath = 'web_audio_recording.webm';
+      _recordingPath = virtualPath;
+      await _recorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.opus,
+          bitRate: 64000,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+        path: virtualPath,
+      );
+      return true;
+    }
+
     final tempDir = await getTemporaryDirectory();
     final path = p.join(tempDir.path, 'voice_${const Uuid().v4()}.m4a');
     _recordingPath = path;
@@ -112,7 +129,7 @@ class VoiceInputService {
   Future<String> stopAndTranscribeCloud(AppSettings settings) async {
     final recordedPath = await _recorder.stop() ?? _recordingPath;
     _recordingPath = null;
-    if (recordedPath == null || !await File(recordedPath).exists()) {
+    if (recordedPath == null || !await LocalFileStore.exists(recordedPath)) {
       throw Exception('未检测到有效录音文件');
     }
 
@@ -127,9 +144,7 @@ class VoiceInputService {
       }
       return await _transcribeWithWhisper(recordedPath, settings);
     } finally {
-      try {
-        await File(recordedPath).delete();
-      } catch (_) {}
+      await LocalFileStore.delete(recordedPath);
     }
   }
 
@@ -142,13 +157,16 @@ class VoiceInputService {
         ? base
         : '$base/audio/transcriptions';
 
+    final bytes = await LocalFileStore.readBytes(audioPath);
+    final filename = kIsWeb ? 'voice.webm' : p.basename(audioPath);
+
     final formMap = <String, dynamic>{
       'model': settings.cloudAsrModel.trim().isEmpty
           ? 'whisper-1'
           : settings.cloudAsrModel.trim(),
-      'file': await MultipartFile.fromFile(
-        audioPath,
-        filename: p.basename(audioPath),
+      'file': MultipartFile.fromBytes(
+        bytes,
+        filename: filename,
       ),
     };
     switch (settings.cloudAsrLanguage) {
@@ -180,8 +198,9 @@ class VoiceInputService {
     String audioPath,
     AppSettings settings,
   ) async {
-    final bytes = await File(audioPath).readAsBytes();
+    final bytes = await LocalFileStore.readBytes(audioPath);
     final b64 = base64Encode(bytes);
+    final mimeType = kIsWeb ? 'audio/webm' : 'audio/mp4';
     final model = settings.cloudAsrModel.trim().isEmpty
         ? 'gemini-2.5-flash'
         : settings.cloudAsrModel.trim();
@@ -213,7 +232,7 @@ class VoiceInputService {
               },
               {
                 'inline_data': {
-                  'mime_type': 'audio/mp4',
+                  'mime_type': mimeType,
                   'data': b64,
                 },
               },

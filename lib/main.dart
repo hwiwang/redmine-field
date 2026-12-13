@@ -1,12 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'data/local/db_factory_io.dart'
+    if (dart.library.html) 'data/local/db_factory_web.dart';
 import 'l10n/app_localizations.dart';
 import 'providers/app_providers.dart';
 import 'ui/screens/issue_list_screen.dart';
 import 'ui/screens/servers_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await initPlatformDatabaseFactory();
   runApp(const ProviderScope(child: RedmineFieldApp()));
 }
 

@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -12,6 +11,7 @@ import '../../providers/app_providers.dart';
 import '../../services/photo_processor.dart';
 import '../../utils/redmine_validation_helper.dart';
 import '../widgets/authenticated_image.dart';
+import '../widgets/local_photo_image.dart';
 import '../widgets/searchable_picker_sheet.dart';
 import '../widgets/voice_text_field.dart';
 import 'photo_annotate_screen.dart';
@@ -884,19 +884,12 @@ class _CreateIssueScreenState extends ConsumerState<CreateIssueScreen> {
                                 ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(8),
-                                  child: File(path).existsSync()
-                                      ? Image.file(
-                                          File(path),
-                                          width: 104,
-                                          height: 104,
-                                          fit: BoxFit.cover,
-                                        )
-                                      : Container(
-                                          width: 104,
-                                          height: 104,
-                                          color: Colors.grey.shade200,
-                                          child: const Icon(Icons.broken_image),
-                                        ),
+                                  child: LocalPhotoImage(
+                                    path: path,
+                                    width: 104,
+                                    height: 104,
+                                    fit: BoxFit.cover,
+                                  ),
                                 ),
                               ),
                               Positioned(

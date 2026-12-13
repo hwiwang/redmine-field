@@ -1,16 +1,14 @@
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:image/image.dart' as img;
 import 'package:intl/intl.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-import 'package:uuid/uuid.dart';
 import '../data/models/app_settings.dart';
 import '../data/models/redmine_models.dart';
+import 'local_file_store.dart';
 
 class WatermarkData {
   final String projectName;
@@ -55,53 +53,47 @@ class WatermarkData {
 }
 
 class PhotoProcessor {
-  static const _uuid = Uuid();
-
-  static Future<Directory> _photosDir() async {
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory(p.join(docs.path, 'photos'));
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-    return dir;
-  }
-
   static Future<String> compressPhotoFile(
     String srcPath, {
     int maxDimension = 1600,
     int quality = 82,
   }) async {
-    final dir = await _photosDir();
-    final outPath = p.join(dir.path, 'photo_${_uuid.v4()}.jpg');
+    final raw = await LocalFileStore.readBytes(srcPath);
 
-    try {
-      final result = await FlutterImageCompress.compressAndGetFile(
-        srcPath,
-        outPath,
-        minWidth: maxDimension,
-        minHeight: maxDimension,
-        quality: quality,
-        autoCorrectionAngle: true,
-        format: CompressFormat.jpeg,
-      );
-      if (result != null && await File(result.path).exists()) {
-        return result.path;
+    if (!kIsWeb) {
+      try {
+        final compressed = await FlutterImageCompress.compressWithList(
+          raw,
+          minWidth: maxDimension,
+          minHeight: maxDimension,
+          quality: quality,
+          autoCorrectionAngle: true,
+          format: CompressFormat.jpeg,
+        );
+        if (compressed.isNotEmpty) {
+          return await LocalFileStore.saveBytes(
+            compressed,
+            prefix: 'photo',
+            extension: '.jpg',
+          );
+        }
+      } catch (_) {
+        // Fallback to pure Dart image decoder/encoder
       }
-    } catch (_) {
-      // Fallback to pure Dart image decoder/encoder
     }
 
-    final raw = await File(srcPath).readAsBytes();
     final decoded = img.decodeImage(raw);
     if (decoded == null) {
-      await File(srcPath).copy(outPath);
-      return outPath;
+      return LocalFileStore.saveBytes(raw, prefix: 'photo', extension: '.jpg');
     }
     final baked = img.bakeOrientation(decoded);
     final resized = _resizePureImage(baked, maxDimension);
-    final encoded = img.encodeJpg(resized, quality: quality);
-    await File(outPath).writeAsBytes(encoded);
-    return outPath;
+    final encoded = Uint8List.fromList(img.encodeJpg(resized, quality: quality));
+    return LocalFileStore.saveBytes(
+      encoded,
+      prefix: 'photo',
+      extension: '.jpg',
+    );
   }
 
   static img.Image _resizePureImage(img.Image src, int maxDim) {
@@ -118,7 +110,7 @@ class PhotoProcessor {
     WatermarkData? watermark,
     required AppSettings settings,
   }) async {
-    final rawBytes = await File(srcPath).readAsBytes();
+    final rawBytes = await LocalFileStore.readBytes(srcPath);
     final codec = await ui.instantiateImageCodec(rawBytes);
     final frame = await codec.getNextFrame();
     final srcImg = frame.image;
@@ -169,29 +161,42 @@ class PhotoProcessor {
     }
 
     final pngBytes = byteData.buffer.asUint8List();
-    final dir = await _photosDir();
-    final outPath = p.join(dir.path, 'edited_${_uuid.v4()}.jpg');
 
-    try {
-      final jpgBytes = await FlutterImageCompress.compressWithList(
-        pngBytes,
-        minWidth: outW,
-        minHeight: outH,
-        quality: settings.photoJpegQuality,
-        format: CompressFormat.jpeg,
-      );
-      await File(outPath).writeAsBytes(jpgBytes);
-      return outPath;
-    } catch (_) {
-      final decoded = img.decodePng(pngBytes);
-      if (decoded == null) {
-        await File(outPath).writeAsBytes(pngBytes);
-      } else {
-        await File(outPath)
-            .writeAsBytes(img.encodeJpg(decoded, quality: settings.photoJpegQuality));
+    if (!kIsWeb) {
+      try {
+        final jpgBytes = await FlutterImageCompress.compressWithList(
+          pngBytes,
+          minWidth: outW,
+          minHeight: outH,
+          quality: settings.photoJpegQuality,
+          format: CompressFormat.jpeg,
+        );
+        return await LocalFileStore.saveBytes(
+          jpgBytes,
+          prefix: 'edited',
+          extension: '.jpg',
+        );
+      } catch (_) {
+        // Fallback to pure Dart JPEG encoder
       }
-      return outPath;
     }
+
+    final decoded = img.decodePng(pngBytes);
+    if (decoded == null) {
+      return LocalFileStore.saveBytes(
+        pngBytes,
+        prefix: 'edited',
+        extension: '.png',
+      );
+    }
+    final jpgEncoded = Uint8List.fromList(
+      img.encodeJpg(decoded, quality: settings.photoJpegQuality),
+    );
+    return LocalFileStore.saveBytes(
+      jpgEncoded,
+      prefix: 'edited',
+      extension: '.jpg',
+    );
   }
 
   static void drawAnnotationsOnCanvas(
@@ -305,6 +310,6 @@ class PhotoProcessor {
   }
 
   static Future<Uint8List> readBytesSafe(String path) async {
-    return File(path).readAsBytes();
+    return LocalFileStore.readBytes(path);
   }
 }

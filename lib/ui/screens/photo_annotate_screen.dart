@@ -1,11 +1,12 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../data/models/redmine_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/app_providers.dart';
+import '../../services/local_file_store.dart';
 import '../../services/photo_processor.dart';
+import '../widgets/local_photo_image.dart';
 
 class PhotoAnnotateScreen extends ConsumerStatefulWidget {
   final String imagePath;
@@ -42,7 +43,7 @@ class _PhotoAnnotateScreenState extends ConsumerState<PhotoAnnotateScreen> {
   }
 
   Future<void> _probeImageSize() async {
-    final bytes = await File(widget.imagePath).readAsBytes();
+    final bytes = await LocalFileStore.readBytes(widget.imagePath);
     final codec = await ui.instantiateImageCodec(bytes);
     final frame = await codec.getNextFrame();
     if (mounted) {
@@ -199,8 +200,8 @@ class _PhotoAnnotateScreenState extends ConsumerState<PhotoAnnotateScreen> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                Image.file(
-                                  File(widget.imagePath),
+                                LocalPhotoImage(
+                                  path: widget.imagePath,
                                   fit: BoxFit.fill,
                                 ),
                                 CustomPaint(

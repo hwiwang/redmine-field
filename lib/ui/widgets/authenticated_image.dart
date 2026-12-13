@@ -1,9 +1,9 @@
 import 'dart:collection';
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import '../../data/api/redmine_api_client.dart';
 import '../../l10n/app_localizations.dart';
+import 'local_photo_image.dart';
 
 class AuthenticatedImage extends StatefulWidget {
   final RedmineApiClient apiClient;
@@ -167,7 +167,7 @@ void showLocalPhotoPreviewDialog(BuildContext context, String path, {String? tit
             child: InteractiveViewer(
               minScale: 0.5,
               maxScale: 5.0,
-              child: Image.file(File(path)),
+              child: LocalPhotoImage(path: path, fit: BoxFit.contain),
             ),
           ),
           Positioned(

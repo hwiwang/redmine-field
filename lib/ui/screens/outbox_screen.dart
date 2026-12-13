@@ -1,10 +1,10 @@
-import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../data/models/redmine_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/app_providers.dart';
 import '../../utils/redmine_validation_helper.dart';
+import '../widgets/local_photo_image.dart';
 import 'close_issue_sheet.dart';
 import 'create_issue_screen.dart';
 
@@ -262,24 +262,14 @@ class _OutboxScreenState extends ConsumerState<OutboxScreen> {
                                     separatorBuilder: (_, _) =>
                                         const SizedBox(width: 6),
                                     itemBuilder: (_, pIdx) {
-                                      final file = File(d.photoPaths[pIdx]);
                                       return ClipRRect(
                                         borderRadius: BorderRadius.circular(6),
-                                        child: file.existsSync()
-                                            ? Image.file(
-                                                file,
-                                                width: 64,
-                                                height: 64,
-                                                fit: BoxFit.cover,
-                                              )
-                                            : Container(
-                                                width: 64,
-                                                height: 64,
-                                                color: Colors.grey.shade200,
-                                                child: const Icon(
-                                                  Icons.broken_image,
-                                                ),
-                                              ),
+                                        child: LocalPhotoImage(
+                                          path: d.photoPaths[pIdx],
+                                          width: 64,
+                                          height: 64,
+                                          fit: BoxFit.cover,
+                                        ),
                                       );
                                     },
                                   ),

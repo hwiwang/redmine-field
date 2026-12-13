@@ -1,0 +1,12 @@
+services:
+  redmine-field-pwa:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: redmine-field-pwa
+    restart: unless-stopped
+    ports:
+      - "8088:80"
+    environment:
+      # 替换为你的真实 Redmine 地址（支持内网 HTTP 或自签名 HTTPS）
+      - REDMINE_UPSTREAM=https://redmine.example.com
