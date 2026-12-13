@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'http_adapter_io.dart'
     if (dart.library.html) 'http_adapter_web.dart';
 import '../models/redmine_models.dart';
@@ -56,10 +57,25 @@ class RedmineApiClient {
       headers['Authorization'] = 'Basic $creds';
     }
 
+    final rawUrl = server.normalizedBaseUrl;
+    var effectiveBaseUrl = rawUrl;
+    if (kIsWeb && rawUrl.isNotEmpty) {
+      final proxyIdx = rawUrl.indexOf('/redmine-proxy');
+      if (proxyIdx >= 0) {
+        effectiveBaseUrl = rawUrl.substring(0, proxyIdx + '/redmine-proxy'.length);
+      } else {
+        final origin = Uri.base.origin;
+        if (origin.isNotEmpty && !rawUrl.startsWith(origin)) {
+          effectiveBaseUrl = '$origin/redmine-proxy';
+          headers['X-Redmine-Target'] = rawUrl;
+        }
+      }
+    }
+
     _dio = dioOverride ??
         Dio(
           BaseOptions(
-            baseUrl: server.normalizedBaseUrl,
+            baseUrl: effectiveBaseUrl,
             connectTimeout: const Duration(seconds: 20),
             receiveTimeout: const Duration(seconds: 45),
             sendTimeout: const Duration(seconds: 60),
