@@ -1,0 +1,43 @@
+name: Build iOS Field IPA (Unsigned)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Static analysis
+        run: flutter analyze --no-pub
+
+      - name: Run unit tests
+        run: flutter test --no-pub
+
+      - name: Build unsigned iOS Release app
+        run: flutter build ios --release --no-codesign --no-pub
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/ios/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -r -y redmine-field-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: redmine-field-ios-unsigned-ipa
+          path: build/ios/ipa/redmine-field-unsigned.ipa

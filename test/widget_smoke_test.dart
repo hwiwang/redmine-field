@@ -1,0 +1,2088 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:dio/dio.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redmine_field/data/api/redmine_api_client.dart';
+import 'package:redmine_field/data/local/app_database.dart';
+import 'package:redmine_field/data/models/redmine_models.dart';
+import 'package:redmine_field/l10n/app_localizations.dart';
+import 'package:redmine_field/main.dart';
+import 'package:redmine_field/providers/app_providers.dart';
+import 'package:redmine_field/ui/screens/close_issue_sheet.dart';
+import 'package:redmine_field/ui/screens/create_issue_screen.dart';
+import 'package:redmine_field/ui/screens/help_about_screen.dart';
+import 'package:redmine_field/ui/screens/issue_detail_screen.dart';
+import 'package:redmine_field/ui/screens/issue_list_screen.dart';
+import 'package:redmine_field/ui/screens/my_tasks_screen.dart';
+import 'package:redmine_field/ui/screens/outbox_screen.dart';
+import 'package:redmine_field/ui/screens/servers_screen.dart';
+import 'package:redmine_field/ui/screens/settings_screen.dart';
+import 'package:redmine_field/utils/redmine_validation_helper.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _WidgetStubAdapter implements HttpClientAdapter {
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+
+  _WidgetStubAdapter(this.handler);
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) =>
+      handler(options);
+}
+
+class _InMemoryAppDatabase extends AppDatabase {
+  final List<ServerConnection> _servers = [];
+  final Map<String, LearnedRequiredFields> _learnedRequired = {};
+  final Map<String, ProjectFormSchema> _formSchemas = {};
+  final Map<String, RedmineMetadata> _metadataCache = {};
+  final List<OutboxDraft> _drafts = [];
+
+  @override
+  Future<List<ServerConnection>> listServers() async => List.of(_servers);
+
+  @override
+  Future<void> upsertServer(ServerConnection server) async {
+    if (server.isDefault) {
+      for (var i = 0; i < _servers.length; i++) {
+        _servers[i] = _servers[i].copyWith(isDefault: false);
+      }
+    }
+    final idx = _servers.indexWhere((s) => s.id == server.id);
+    if (idx >= 0) {
+      _servers[idx] = server;
+    } else {
+      _servers.add(server);
+    }
+  }
+
+  @override
+  Future<void> updateServerLastProject(String serverId, int? projectId) async {}
+
+  @override
+  Future<void> saveFieldDefaults(
+    String serverId,
+    int projectId,
+    Map<String, dynamic> defaults,
+  ) async {}
+
+  @override
+  Future<Map<String, dynamic>> loadFieldDefaults(
+    String serverId,
+    int projectId,
+  ) async =>
+      const {};
+
+  @override
+  Future<LearnedRequiredFields> loadLearnedRequiredFields(
+    String serverId,
+    int projectId,
+    int? trackerId,
+  ) async {
+    return _learnedRequired['$serverId::$projectId::${trackerId ?? 0}'] ??
+        const LearnedRequiredFields();
+  }
+
+  @override
+  Future<void> saveLearnedRequiredFields(
+    String serverId,
+    int projectId,
+    int? trackerId,
+    LearnedRequiredFields learned,
+  ) async {
+    _learnedRequired['$serverId::$projectId::${trackerId ?? 0}'] = learned;
+  }
+
+  @override
+  Future<void> clearAllLearnedRequiredFields() async {
+    _learnedRequired.clear();
+  }
+
+  @override
+  Future<ProjectFormSchema?> loadProjectFormSchema(
+    String serverId,
+    int projectId,
+    int? trackerId,
+  ) async {
+    return _formSchemas['$serverId::$projectId::${trackerId ?? 0}'];
+  }
+
+  @override
+  Future<void> saveProjectFormSchema(
+    String serverId,
+    int projectId,
+    int? trackerId,
+    ProjectFormSchema schema,
+  ) async {
+    _formSchemas['$serverId::$projectId::${trackerId ?? 0}'] = schema;
+  }
+
+  @override
+  Future<void> saveMetadataCache(String serverId, RedmineMetadata meta) async {
+    _metadataCache[serverId] = meta;
+  }
+
+  @override
+  Future<RedmineMetadata?> loadMetadataCache(String serverId) async =>
+      _metadataCache[serverId];
+
+  final Map<String, List<RedmineIssue>> _issuesCache = {};
+
+  @override
+  Future<void> saveIssuesCache(
+    String cacheKey,
+    String serverId,
+    List<RedmineIssue> issues,
+  ) async {
+    _issuesCache[cacheKey] = List.of(issues);
+  }
+
+  @override
+  Future<List<RedmineIssue>> loadIssuesCache(String cacheKey) async =>
+      List.of(_issuesCache[cacheKey] ?? const []);
+
+  @override
+  Future<List<OutboxDraft>> listOutboxDrafts({String? serverId}) async {
+    final list = List.of(_drafts)
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
+
+  @override
+  Future<void> upsertOutboxDraft(OutboxDraft draft) async {
+    _drafts.removeWhere((d) => d.id == draft.id);
+    _drafts.add(draft);
+  }
+
+  @override
+  Future<void> deleteOutboxDraft(String id) async {
+    _drafts.removeWhere((d) => d.id == id);
+  }
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  const sampleMeta = RedmineMetadata(
+    projects: [
+      RedmineProject(
+        id: 1,
+        identifier: 'shssbr',
+        name: 'Punch (shssbr)',
+        issueCustomFieldIds: [6, 7, 8, 9],
+      ),
+    ],
+    trackers: [RedmineTracker(id: 1, name: 'FWD Punch')],
+    statuses: [
+      RedmineStatus(id: 1, name: 'New', isClosed: false),
+      RedmineStatus(id: 3, name: 'Completed', isClosed: false),
+      RedmineStatus(id: 5, name: 'Closed', isClosed: true),
+    ],
+    priorities: [
+      RedminePriority(id: 3, name: 'C', isDefault: true),
+      RedminePriority(id: 4, name: 'B'),
+    ],
+    customFields: [
+      RedmineCustomFieldDef(
+        id: 6,
+        name: 'Unit',
+        fieldFormat: 'list',
+        possibleValues: [
+          RedmineCustomFieldPossibleValue(
+            value: '5401区域MCC',
+            label: '5401区域MCC',
+          ),
+        ],
+      ),
+      RedmineCustomFieldDef(
+        id: 7,
+        name: 'As-found picture',
+        fieldFormat: 'attachment',
+      ),
+      RedmineCustomFieldDef(
+        id: 8,
+        name: 'Closed picture',
+        fieldFormat: 'attachment',
+      ),
+      RedmineCustomFieldDef(
+        id: 9,
+        name: 'Discipline',
+        fieldFormat: 'list',
+        possibleValues: [
+          RedmineCustomFieldPossibleValue(value: 'EL', label: 'EL'),
+        ],
+      ),
+    ],
+  );
+
+  testWidgets(
+      'CreateIssueScreen renders camera buttons, voice fields, and dynamic custom fields',
+      (tester) async {
+    final db = _InMemoryAppDatabase();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const MaterialApp(
+          home: CreateIssueScreen(metadata: sampleMeta, initialProjectId: 1),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('直接拍照'), findsOneWidget);
+    expect(find.text('相册选图'), findsOneWidget);
+    expect(find.byIcon(Icons.mic), findsNWidgets(2));
+    expect(find.text('1. 现场缺失拍照 (As-found picture)'), findsOneWidget);
+    expect(find.text('As-found picture (cf_7)'), findsOneWidget);
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Unit'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('Unit'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Discipline'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('Discipline'), findsOneWidget);
+  });
+
+  testWidgets(
+      'CloseIssueSheet defaults target status to Completed and binds Closed picture',
+      (tester) async {
+    final db = _InMemoryAppDatabase();
+    const issue = RedmineIssue(
+      id: 901,
+      project: RedmineIdName(id: 1, name: 'Punch (shssbr)'),
+      tracker: RedmineIdName(id: 1, name: 'FWD Punch'),
+      status: RedmineStatus(id: 1, name: 'New'),
+      priority: RedmineIdName(id: 3, name: 'C'),
+      author: RedmineIdName(id: 1, name: 'Tester'),
+      subject: '前后双门未安装门禁',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const MaterialApp(
+          home: CloseIssueSheet(issue: issue, metadata: sampleMeta),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('拍照闭环 #901'), findsOneWidget);
+    expect(find.text('Completed'), findsOneWidget);
+    expect(find.text('1. 整改完成照片 (Closed picture)'), findsOneWidget);
+    expect(find.text('Closed picture (cf_8)'), findsOneWidget);
+    expect(find.byIcon(Icons.mic), findsOneWidget);
+  });
+
+  testWidgets(
+      'ServersScreen shows generic public onboarding with zero internal URLs or keys',
+      (tester) async {
+    final db = _InMemoryAppDatabase();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const MaterialApp(
+          home: ServersScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('欢迎使用 Redmine 现场巡检客户端'), findsOneWidget);
+    expect(find.text('添加 Redmine 服务器'), findsOneWidget);
+    expect(find.text('使用帮助与 API Key 获取说明'), findsOneWidget);
+    expect(find.text('SHSSBR Redmine'), findsNothing);
+    expect(find.text('Pigoc Redmine'), findsNothing);
+  });
+
+  testWidgets(
+      'ServersScreen saves new server with empty display name by auto-deriving name from URL',
+      (tester) async {
+    final db = _InMemoryAppDatabase();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const MaterialApp(
+          home: ServersScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('新增服务器'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Redmine 地址 (URL)'),
+      'https://redmine.example.com/punch',
+    );
+    await tester.tap(find.text('账号密码'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '用户名'),
+      'inspector01',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '密码'),
+      'secret-pass',
+    );
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final saved = await db.listServers();
+    expect(saved, hasLength(1));
+    expect(saved.single.name, 'PUNCH');
+    expect(saved.single.baseUrl, 'https://redmine.example.com/punch');
+    expect(saved.single.authType, ServerAuthType.basic);
+    expect(find.text('PUNCH'), findsOneWidget);
+  });
+
+  testWidgets(
+      'HelpAboutScreen at 360x780 renders quick guide, FAQ, developer info, and licenses cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: HelpAboutScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('使用帮助'), findsOneWidget);
+    expect(find.text('快速上手指南'), findsOneWidget);
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('常见问题（FAQ）'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('常见问题（FAQ）'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('查看开源软件许可'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('开发者信息'), findsOneWidget);
+    expect(find.text('wanghui@ctci.com'), findsOneWidget);
+    expect(find.text('v1.0.0 (Build 1)'), findsOneWidget);
+    expect(find.text('隐私与数据安全声明'), findsOneWidget);
+    expect(find.text('查看开源软件许可'), findsOneWidget);
+  });
+
+  testWidgets(
+      'CreateIssueScreen at 360x780 renders unified Steps 1-4 and bottom buttons with zero overflow',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const MaterialApp(
+          home: CreateIssueScreen(metadata: sampleMeta, initialProjectId: 1),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('1. 现场缺失拍照 (As-found picture)'), findsOneWidget);
+    expect(find.text('2. 问题描述与整改方案'), findsOneWidget);
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('3. 问题分类与工程属性'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('3. 问题分类与工程属性'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('4. 指派工程师与计划完成日期'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('4. 指派工程师与计划完成日期'), findsOneWidget);
+    expect(find.text('指派给 / 责任工程师'), findsOneWidget);
+    expect(find.text('计划完成日期 / Due Date'), findsOneWidget);
+    expect(find.text('+7天'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('存草稿箱'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('存草稿箱'), findsOneWidget);
+    expect(find.text('提交到 Redmine'), findsOneWidget);
+  });
+
+  testWidgets(
+      'SettingsScreen at 360x780 switches to cloud ASR mode with zero layout overflow',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const MaterialApp(
+          home: SettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('云端转写 API'),
+      200,
+      scrollable: mainScrollable,
+    );
+    await tester.tap(find.text('云端转写 API'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('转写接口协议'), findsOneWidget);
+    expect(find.text('OpenAI Whisper 兼容 (OpenAI/硅基流动)'), findsOneWidget);
+  });
+
+  testWidgets(
+      'IssueDetailScreen renders localized journal details alongside notes and filter tabs',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    const issue = RedmineIssue(
+      id: 950,
+      project: RedmineIdName(id: 1, name: 'Punch (shssbr)'),
+      tracker: RedmineIdName(id: 1, name: 'FWD Punch'),
+      status: RedmineStatus(id: 3, name: 'Completed'),
+      priority: RedmineIdName(id: 4, name: 'B'),
+      author: RedmineIdName(id: 1, name: 'HOU Xijun 侯玺君'),
+      assignedTo: RedmineIdName(id: 18, name: 'FENG Haitao 冯海涛'),
+      subject: '现场门禁整改',
+      journals: [
+        RedmineJournal(
+          id: 1,
+          user: 'HOU Xijun 侯玺君',
+          createdOn: '2025-11-07T06:42:00Z',
+          details: [
+            RedmineJournalDetail(
+              property: 'attr',
+              name: 'due_date',
+              newValue: '2025-11-15',
+            ),
+            RedmineJournalDetail(
+              property: 'attr',
+              name: 'assigned_to_id',
+              newValue: '18',
+            ),
+          ],
+        ),
+        RedmineJournal(
+          id: 2,
+          user: '徐 楠',
+          createdOn: '2025-11-12T07:21:00Z',
+          notes: '已现场安装调试完成',
+          details: [
+            RedmineJournalDetail(
+              property: 'attr',
+              name: 'status_id',
+              oldValue: '1',
+              newValue: '3',
+            ),
+            RedmineJournalDetail(
+              property: 'cf',
+              name: '8',
+              oldValue: '',
+              newValue: '12002',
+            ),
+            RedmineJournalDetail(
+              property: 'attachment',
+              name: '12005',
+              newValue: 'default (45).jpg',
+            ),
+          ],
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const MaterialApp(
+          home: IssueDetailScreen(initialIssue: issue, metadata: sampleMeta),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('处理记录 / Journals'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('历史记录'), findsOneWidget);
+    expect(find.text('说明'), findsOneWidget);
+    expect(find.text('更改属性'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('已现场安装调试完成'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('已现场安装调试完成'), findsOneWidget);
+    expect(find.textContaining('计划完成日期 被设置为 2025-11-15'), findsOneWidget);
+    expect(find.textContaining('指派给 被设置为 FENG Haitao 冯海涛'), findsOneWidget);
+    expect(find.textContaining('状态 从 New 变更为 Completed'), findsOneWidget);
+    expect(find.textContaining('Closed picture 已更新'), findsOneWidget);
+    expect(find.textContaining('文件 default (45).jpg 已添加'), findsOneWidget);
+
+    // Switching to 说明 hides attribute-only journal #1 while keeping note #2
+    await tester.scrollUntilVisible(
+      find.text('说明'),
+      -200,
+      scrollable: mainScrollable,
+    );
+    await tester.tap(find.text('说明'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('计划完成日期'), findsNothing);
+    expect(find.text('已现场安装调试完成'), findsOneWidget);
+  });
+
+  testWidgets(
+      'CreateIssueScreen blocks submit before upload when required Unit list CF is empty and warns on draft save',
+      (tester) async {
+    final db = _InMemoryAppDatabase();
+    var submitOrUploadCalled = false;
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    dio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path.contains('/memberships.json')) {
+        return ResponseBody.fromString(
+          jsonEncode({'memberships': [], 'total_count': 0}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      if (opts.path == '/uploads.json' ||
+          (opts.path == '/issues.json' && opts.method == 'POST')) {
+        submitOrUploadCalled = true;
+      }
+      return ResponseBody.fromString('{}', 500);
+    });
+    final client = RedmineApiClient(
+      const ServerConnection(
+        id: 's1',
+        name: 'Test',
+        baseUrl: 'https://example.test',
+        apiKey: 'dummy',
+      ),
+      dioOverride: dio,
+    );
+
+    const requiredUnitMeta = RedmineMetadata(
+      projects: [
+        RedmineProject(
+          id: 1,
+          identifier: 'shssbr',
+          name: 'Punch (shssbr)',
+          issueCustomFieldIds: [6],
+        ),
+      ],
+      trackers: [RedmineTracker(id: 1, name: 'FWD Punch')],
+      statuses: [RedmineStatus(id: 1, name: 'New')],
+      priorities: [RedminePriority(id: 3, name: 'C', isDefault: true)],
+      customFields: [
+        RedmineCustomFieldDef(
+          id: 6,
+          name: 'Unit',
+          fieldFormat: 'list',
+          isRequired: true,
+          possibleValues: [
+            RedmineCustomFieldPossibleValue(
+              value: '5401区域MCC',
+              label: '5401区域MCC',
+            ),
+          ],
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(client),
+        ],
+        child: const MaterialApp(
+          home: CreateIssueScreen(
+            metadata: requiredUnitMeta,
+            initialProjectId: 1,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '问题主题 *'),
+      '配电柜缺门锁',
+    );
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('提交到 Redmine'),
+      200,
+      scrollable: mainScrollable,
+    );
+    await tester.tap(find.text('提交到 Redmine'));
+    await tester.pumpAndSettle();
+
+    expect(submitOrUploadCalled, isFalse);
+    expect(find.text('请选择 Unit'), findsWidgets);
+    expect(find.textContaining('请先完善以下必填项'), findsOneWidget);
+
+    ScaffoldMessenger.of(tester.element(find.text('存草稿箱')))
+        .hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('存草稿箱'));
+    await tester.pumpAndSettle();
+    expect(find.text('存在未填的必填项'), findsOneWidget);
+    await tester.tap(find.text('返回补充'));
+    await tester.pumpAndSettle();
+    expect(find.text('存在未填的必填项'), findsNothing);
+  });
+
+  testWidgets(
+      'CreateIssueScreen handles HTTP 422 with validation dialog (not weak signal) and learns required Unit',
+      (tester) async {
+    final db = _InMemoryAppDatabase();
+    await db.upsertServer(
+      const ServerConnection(
+        id: 's1',
+        name: 'Test',
+        baseUrl: 'https://example.test',
+        apiKey: 'dummy',
+        isDefault: true,
+      ),
+    );
+
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    dio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path.contains('/memberships.json')) {
+        return ResponseBody.fromString(
+          jsonEncode({'memberships': [], 'total_count': 0}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      if (opts.path == '/issues.json' && opts.method == 'POST') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'errors': ['Unit 不能为空字符'],
+          }),
+          422,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+    final client = RedmineApiClient(
+      const ServerConnection(
+        id: 's1',
+        name: 'Test',
+        baseUrl: 'https://example.test',
+        apiKey: 'dummy',
+      ),
+      dioOverride: dio,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(client),
+        ],
+        child: const MaterialApp(
+          home: CreateIssueScreen(
+            metadata: sampleMeta,
+            initialProjectId: 1,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '问题主题 *'),
+      '配电柜缺标签',
+    );
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('提交到 Redmine'),
+      200,
+      scrollable: mainScrollable,
+    );
+    await tester.tap(find.text('提交到 Redmine'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('表单校验未通过'), findsOneWidget);
+    expect(find.textContaining('Unit 不能为空字符'), findsOneWidget);
+    expect(find.text('提交失败 / 信号较弱'), findsNothing);
+
+    await tester.tap(find.text('返回修改'));
+    await tester.pumpAndSettle();
+
+    final learned = await db.loadLearnedRequiredFields('s1', 1, 1);
+    expect(learned.customFieldIds, contains(6));
+  });
+
+  testWidgets(
+      'App switches live between zh-Hans, zh-Hant, and English from ServersScreen & SettingsScreen at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const RedmineFieldApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Redmine 服务器管理'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.language));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Redmine Servers'), findsOneWidget);
+    expect(find.text('Welcome to Redmine Field'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.language));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('繁體中文').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Redmine 伺服器管理'), findsOneWidget);
+  });
+
+  testWidgets(
+      'SettingsScreen displays UI language & Cloud ASR language selectors cleanly in English at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: kSupportedAppLocales,
+          localizationsDelegates: AppStrings.localizationsDelegates,
+          home: SettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('1. Display Language'), findsOneWidget);
+    expect(find.text('Interface Language'), findsOneWidget);
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Cloud ASR'),
+      200,
+      scrollable: mainScrollable,
+    );
+    await tester.tap(find.text('Cloud ASR'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cloud Transcription Language'), findsOneWidget);
+  });
+
+  testWidgets(
+      'HelpAboutScreen renders cleanly in English at 360x780 with developer email',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        locale: Locale('en'),
+        supportedLocales: kSupportedAppLocales,
+        localizationsDelegates: AppStrings.localizationsDelegates,
+        home: HelpAboutScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Help & About'), findsOneWidget);
+    expect(find.text('Quick Start Guide'), findsOneWidget);
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Open Source Licenses'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('wanghui@ctci.com'), findsOneWidget);
+    expect(find.text('Open Source Licenses'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Non-admin CreateIssueScreen loads HTML form schema to restore required Unit/Contractor dropdowns',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    const server = ServerConnection(
+      id: 'srv-nonadmin',
+      name: 'NonAdmin',
+      baseUrl: 'https://example.test',
+      apiKey: 'user_key',
+      isDefault: true,
+    );
+    await db.upsertServer(server);
+
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    dio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path == '/projects/2/issues/new') {
+        return ResponseBody.fromString(
+          '''
+          <form id="issue-form">
+            <label for="issue_custom_field_values_6">Unit<span class="required"> *</span></label>
+            <select id="issue_custom_field_values_6" name="issue[custom_field_values][6]">
+              <option value=""></option>
+              <option value="U100">U100</option>
+              <option value="U200">U200</option>
+            </select>
+            <label for="issue_custom_field_values_11">Contractor<span class="required"> *</span></label>
+            <select id="issue_custom_field_values_11" name="issue[custom_field_values][11]">
+              <option value=""></option>
+              <option value="CTCI">CTCI</option>
+            </select>
+          </form>
+          ''',
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['text/html']
+          },
+        );
+      }
+      return ResponseBody.fromString(
+        jsonEncode({'memberships': []}),
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/json']
+        },
+      );
+    });
+    final fakeClient = RedmineApiClient(server, dioOverride: dio);
+
+    // Simulates non-admin metadata where /custom_fields.json returned 403
+    const nonAdminMeta = RedmineMetadata(
+      projects: [
+        RedmineProject(
+          id: 2,
+          identifier: 'hse',
+          name: 'HSE Finding',
+          issueCustomFieldIds: [6, 11],
+        ),
+      ],
+      trackers: [RedmineTracker(id: 4, name: 'Finding')],
+      priorities: [RedminePriority(id: 2, name: 'D', isDefault: true)],
+      customFields: [
+        RedmineCustomFieldDef(id: 6, name: 'Unit', fieldFormat: 'string'),
+        RedmineCustomFieldDef(id: 11, name: 'Contractor', fieldFormat: 'string'),
+      ],
+      hasAuthoritativeCustomFields: false,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(fakeClient),
+        ],
+        child: const MaterialApp(
+          home: CreateIssueScreen(
+            metadata: nonAdminMeta,
+            initialProjectId: 2,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Contractor *'),
+      200,
+      scrollable: mainScrollable,
+    );
+    expect(find.text('Unit *'), findsOneWidget);
+    expect(find.text('Contractor *'), findsOneWidget);
+
+    await tester.tap(find.text('请选择 Unit'));
+    await tester.pumpAndSettle();
+    expect(find.text('U100'), findsOneWidget);
+    expect(find.text('U200'), findsOneWidget);
+
+    await tester.tap(find.text('U200'));
+    await tester.pumpAndSettle();
+    expect(find.text('U200'), findsOneWidget);
+  });
+
+  testWidgets(
+      'OutboxScreen edits create & close drafts in place without overflow at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    const server = ServerConnection(
+      id: 'srv-1',
+      name: 'Test',
+      baseUrl: 'https://example.test',
+      apiKey: 'k',
+      isDefault: true,
+    );
+    await db.upsertServer(server);
+    await db.saveMetadataCache('srv-1', sampleMeta);
+
+    final now = DateTime(2026, 12, 12, 10, 0);
+    await db.upsertOutboxDraft(
+      OutboxDraft(
+        id: 'draft-create-1',
+        serverId: 'srv-1',
+        type: OutboxDraftType.create,
+        projectId: 1,
+        projectName: 'Punch (shssbr)',
+        summary: '溶剂灌区小平台二层 验收挂绿牌',
+        payload: {
+          'project_id': 1,
+          'tracker_id': 1,
+          'priority_id': 3,
+          'subject': '溶剂灌区小平台二层 验收挂绿牌',
+          'custom_fields': [
+            {'id': 6, 'value': '5401区域MCC'},
+          ],
+        },
+        status: OutboxStatus.failed,
+        errorMessage:
+            'DioException [bad response]: This exception was thrown because the response has a status code of 422',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await db.upsertOutboxDraft(
+      OutboxDraft(
+        id: 'draft-close-1',
+        serverId: 'srv-1',
+        type: OutboxDraftType.close,
+        issueId: 901,
+        projectId: 1,
+        projectName: 'Punch (shssbr)',
+        summary: '闭环 #901: 护栏缺失',
+        payload: {
+          'status_id': 3,
+          'notes': '旧备注',
+        },
+        createdAt: now.subtract(const Duration(minutes: 5)),
+        updatedAt: now.subtract(const Duration(minutes: 5)),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(null),
+        ],
+        child: const MaterialApp(
+          home: OutboxScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('离线草稿箱 (2)'), findsOneWidget);
+    expect(find.text('编辑'), findsNWidgets(2));
+    // Old raw Dio 422 dump is rendered cleanly
+    expect(find.textContaining('DioException [bad response]'), findsNothing);
+
+    // 1. Edit create draft
+    await tester.tap(find.text('编辑').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('编辑离线草稿'), findsOneWidget);
+    expect(find.text('溶剂灌区小平台二层 验收挂绿牌'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '溶剂灌区小平台二层 验收挂绿牌'),
+      '溶剂灌区小平台二层 已补填Unit',
+    );
+    final createScroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('保存修改'),
+      250,
+      scrollable: createScroll,
+    );
+    await tester.tap(find.text('保存修改'));
+    await tester.pumpAndSettle();
+
+    final afterCreateEdit = await db.listOutboxDrafts();
+    expect(afterCreateEdit, hasLength(2));
+    final updatedCreate =
+        afterCreateEdit.firstWhere((d) => d.id == 'draft-create-1');
+    expect(updatedCreate.summary, '溶剂灌区小平台二层 已补填Unit');
+    expect(updatedCreate.errorMessage, isNull);
+    expect(updatedCreate.status, OutboxStatus.pending);
+
+    // 2. Edit close draft (note: OutboxScreen SnackBar may still be visible, clear it first)
+    ScaffoldMessenger.of(tester.element(find.byType(OutboxScreen)))
+        .hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('编辑闭环草稿 #901'), findsOneWidget);
+    final closeScroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('旧备注'),
+      200,
+      scrollable: closeScroll,
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '旧备注'),
+      '护栏已补装完成，请复核',
+    );
+    await tester.scrollUntilVisible(
+      find.text('保存修改'),
+      250,
+      scrollable: closeScroll,
+    );
+    await tester.tap(find.text('保存修改'));
+    await tester.pumpAndSettle();
+
+    final afterCloseEdit = await db.listOutboxDrafts();
+    final updatedClose =
+        afterCloseEdit.firstWhere((d) => d.id == 'draft-close-1');
+    expect(updatedClose.payload['notes'], '护栏已补装完成，请复核');
+    expect(updatedClose.payload['status_id'], 3);
+  });
+
+  testWidgets(
+      'MyTasksScreen renders web-aligned summary table and switches list on cell tap at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    const server = ServerConnection(
+      id: 'srv-tasks',
+      name: 'Test',
+      baseUrl: 'https://example.test',
+      apiKey: 'k',
+      isDefault: true,
+    );
+    await db.upsertServer(server);
+
+    Map<String, dynamic> makeIssueJson(int id, String subject, String statusName, {bool isClosed = false}) => {
+          'id': id,
+          'project': {'id': 1, 'name': 'Punch (shssbr)'},
+          'tracker': {'id': 1, 'name': 'FWD Punch'},
+          'status': {'id': isClosed ? 5 : 1, 'name': statusName, 'is_closed': isClosed},
+          'priority': {'id': 3, 'name': 'C'},
+          'author': {'id': 18, 'name': 'Wang Hui'},
+          'assigned_to': {'id': 18, 'name': 'Wang Hui'},
+          'subject': subject,
+          'due_date': '2026-12-20',
+          'custom_fields': [],
+          'attachments': [],
+        };
+
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    dio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path == '/issues.json') {
+        final assigned = opts.queryParameters['assigned_to_id'];
+        final author = opts.queryParameters['author_id'];
+        final status = opts.queryParameters['status_id'];
+        final limit = opts.queryParameters['limit'];
+
+        if (limit == 1) {
+          var total = 0;
+          if (assigned == '18' && status == 'open') total = 2;
+          if (assigned == '18' && status == 'closed') total = 1;
+          if (author == '18' && status == 'open') total = 1;
+          if (author == '18' && status == 'closed') total = 3;
+          return ResponseBody.fromString(
+            jsonEncode({'issues': [], 'total_count': total, 'offset': 0, 'limit': 1}),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json']
+            },
+          );
+        }
+
+        if (assigned == '18' && status == 'open') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'issues': [
+                makeIssueJson(101, '指派给我-待处理阀兰渗漏', 'New'),
+                makeIssueJson(102, '指派给我-脚手架未挂牌', 'In Progress'),
+              ],
+              'total_count': 2,
+              'offset': 0,
+              'limit': 25,
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json']
+            },
+          );
+        }
+
+        if (author == '18' && status == 'closed') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'issues': [
+                makeIssueJson(205, '我提出的-已闭环配电箱门禁', 'Closed', isClosed: true),
+              ],
+              'total_count': 3,
+              'offset': 0,
+              'limit': 25,
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json']
+            },
+          );
+        }
+
+        return ResponseBody.fromString(
+          jsonEncode({'issues': [], 'total_count': 0, 'offset': 0, 'limit': 25}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    final fakeClient = RedmineApiClient(server, dioOverride: dio);
+    final metaWithUser = RedmineMetadata(
+      user: const RedmineUser(id: 18, login: 'wanghui', name: 'Wang Hui'),
+      projects: sampleMeta.projects,
+      trackers: sampleMeta.trackers,
+      statuses: sampleMeta.statuses,
+      priorities: sampleMeta.priorities,
+      customFields: sampleMeta.customFields,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(fakeClient),
+        ],
+        child: MaterialApp(
+          home: MyTasksScreen(metadata: metaWithUser),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('我的任务'), findsOneWidget);
+    expect(find.text('问题'), findsOneWidget);
+    expect(find.text('打开'), findsOneWidget);
+    expect(find.text('已关闭'), findsOneWidget);
+    expect(find.text('合计'), findsOneWidget);
+    expect(find.text('被指派的问题'), findsOneWidget);
+    expect(find.text('已报告的问题'), findsOneWidget);
+
+    // Default active view: Assigned · Open
+    expect(find.text('被指派的问题 · 打开（共 2 条）'), findsOneWidget);
+    expect(find.text('指派给我-待处理阀兰渗漏'), findsOneWidget);
+    expect(find.text('指派给我-脚手架未挂牌'), findsOneWidget);
+
+    // Tap Reported · Closed cell -> switches list to author_id=18 & status_id=closed
+    await tester.tap(find.byKey(const ValueKey('my_tasks_reported_closed')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已报告的问题 · 已关闭（共 3 条）'), findsOneWidget);
+    expect(find.text('我提出的-已闭环配电箱门禁'), findsOneWidget);
+  });
+
+  testWidgets(
+      'IssueDetailScreen hides edit/delete/close when web permissions are read-only and supports edit & delete when authorized at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final db = _InMemoryAppDatabase();
+    const server = ServerConnection(
+      id: 's-perm',
+      name: 'Test',
+      baseUrl: 'https://example.test',
+      apiKey: 'secret',
+    );
+    const nonAdminMeta = RedmineMetadata(
+      user: RedmineUser(id: 18, login: 'bob', name: 'Bob', admin: false),
+      projects: [
+        RedmineProject(
+          id: 2,
+          identifier: 'hse',
+          name: 'HSE Finding',
+          trackers: [RedmineIdName(id: 1, name: 'Finding')],
+        ),
+      ],
+      trackers: [RedmineTracker(id: 1, name: 'Finding')],
+      statuses: [
+        RedmineStatus(id: 1, name: 'New'),
+        RedmineStatus(id: 7, name: 'Completed'),
+      ],
+      priorities: [RedminePriority(id: 2, name: 'D', isDefault: true)],
+      customFields: [
+        RedmineCustomFieldDef(
+          id: 6,
+          name: 'Unit',
+          fieldFormat: 'list',
+          isRequired: true,
+          possibleValues: [
+            RedmineCustomFieldPossibleValue(value: 'U100', label: 'U100'),
+            RedmineCustomFieldPossibleValue(value: 'U200', label: 'U200'),
+          ],
+        ),
+      ],
+    );
+    const issue = RedmineIssue(
+      id: 42,
+      project: RedmineIdName(id: 2, name: 'HSE Finding'),
+      tracker: RedmineIdName(id: 1, name: 'Finding'),
+      status: RedmineStatus(id: 1, name: 'New'),
+      priority: RedmineIdName(id: 2, name: 'D'),
+      author: RedmineIdName(id: 9, name: 'Alice'),
+      subject: '压缩机平台护栏松动',
+      description: '二层东侧护栏螺栓缺失',
+      customFields: [
+        RedmineIssueCustomFieldValue(id: 6, name: 'Unit', value: 'U100'),
+      ],
+    );
+
+    Map<String, dynamic> issueDetailPayload(String subject, int statusId, String statusName) => {
+          'issue': {
+            'id': 42,
+            'project': {'id': 2, 'name': 'HSE Finding'},
+            'tracker': {'id': 1, 'name': 'Finding'},
+            'status': {'id': statusId, 'name': statusName},
+            'priority': {'id': 2, 'name': 'D'},
+            'author': {'id': 9, 'name': 'Alice'},
+            'subject': subject,
+            'description': '二层东侧护栏螺栓缺失',
+            'custom_fields': [
+              {'id': 6, 'name': 'Unit', 'value': 'U100'},
+            ],
+            'attachments': [],
+            'journals': [],
+          },
+        };
+
+    // --- Part A: Read-only web HTML hides Edit, Delete, and 拍照闭环 ---
+    final roDio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    roDio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path == '/issues/42.json') {
+        return ResponseBody.fromString(
+          jsonEncode(issueDetailPayload('压缩机平台护栏松动', 1, 'New')),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      if (opts.path == '/issues/42') {
+        return ResponseBody.fromString(
+          '<div class="issue issue-42"><h2>压缩机平台护栏松动</h2></div>',
+          200,
+        );
+      }
+      if (opts.path.contains('/memberships.json')) {
+        return ResponseBody.fromString(
+          jsonEncode({'memberships': [], 'total_count': 0}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(
+            RedmineApiClient(server, dioOverride: roDio),
+          ),
+        ],
+        child: const MaterialApp(
+          home: IssueDetailScreen(initialIssue: issue, metadata: nonAdminMeta),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('issue_detail_edit_btn')), findsNothing);
+    expect(find.byKey(const ValueKey('issue_detail_more_btn')), findsNothing);
+    expect(find.text('拍照闭环（上传 Closed picture）'), findsNothing);
+
+    // --- Part B: Authorized Edit + Delete HTML allows full edit & confirmed delete ---
+    Map<String, dynamic>? sentPutBody;
+    var deleteCalled = false;
+    var currentSubject = '压缩机平台护栏松动';
+
+    final rwDio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    rwDio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path == '/issues/42.json' && opts.method == 'GET') {
+        return ResponseBody.fromString(
+          jsonEncode(issueDetailPayload(currentSubject, 1, 'New')),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      if (opts.path == '/issues/42.json' && opts.method == 'PUT') {
+        sentPutBody = Map<String, dynamic>.from(opts.data as Map);
+        currentSubject =
+            ((sentPutBody!['issue'] as Map)['subject'] as String?) ??
+                currentSubject;
+        return ResponseBody.fromString('', 204);
+      }
+      if (opts.path == '/issues/42.json' && opts.method == 'DELETE') {
+        deleteCalled = true;
+        return ResponseBody.fromString('', 204);
+      }
+      if (opts.path == '/issues/42' && opts.method == 'GET') {
+        return ResponseBody.fromString(
+          '''
+          <div class="contextual">
+            <a class="icon icon-edit" href="/issues/42/edit">编辑</a>
+            <a class="icon icon-del" data-method="delete" href="/issues/42">删除</a>
+          </div>
+          <div class="issue issue-42"></div>
+          <form id="issue-form" action="/issues/42" method="post">
+            <div id="all_attributes">
+              <input id="issue_subject" name="issue[subject]" value="$currentSubject" />
+              <select id="issue_status_id" name="issue[status_id]">
+                <option value="1">New</option>
+                <option value="7">Completed</option>
+              </select>
+              <label for="issue_custom_field_values_6">Unit <span class="required">*</span></label>
+              <select id="issue_custom_field_values_6" name="issue[custom_field_values][6]" class="list_cf">
+                <option value=""></option>
+                <option value="U100">U100</option>
+                <option value="U200">U200</option>
+              </select>
+            </div>
+            <textarea id="issue_notes" name="issue[notes]"></textarea>
+          </form>
+          ''',
+          200,
+        );
+      }
+      if (opts.path.contains('/memberships.json')) {
+        return ResponseBody.fromString(
+          jsonEncode({'memberships': [], 'total_count': 0}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    bool? poppedResult;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(
+            RedmineApiClient(server, dioOverride: rwDio),
+          ),
+        ],
+        child: MaterialApp(
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    poppedResult = await Navigator.of(ctx).push<bool>(
+                      MaterialPageRoute(
+                        builder: (_) => const IssueDetailScreen(
+                          initialIssue: issue,
+                          metadata: nonAdminMeta,
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('OPEN_DETAIL'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('OPEN_DETAIL'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('issue_detail_edit_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('issue_detail_more_btn')), findsOneWidget);
+    expect(find.text('拍照闭环（上传 Closed picture）'), findsOneWidget);
+
+    // Open EditIssueScreen, modify subject, and save
+    await tester.tap(find.byKey(const ValueKey('issue_detail_edit_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑问题 #42'), findsOneWidget);
+
+    final subjectField = find.widgetWithText(TextFormField, '压缩机平台护栏松动');
+    expect(subjectField, findsOneWidget);
+    await tester.enterText(subjectField, '压缩机平台护栏已加固待复检');
+    await tester.tap(find.text('保存修改到 Redmine'));
+    await tester.pumpAndSettle();
+
+    expect(sentPutBody, isNotNull);
+    expect((sentPutBody!['issue'] as Map)['subject'], '压缩机平台护栏已加固待复检');
+    expect(find.text('压缩机平台护栏已加固待复检'), findsOneWidget);
+
+    // Trigger Delete from More menu and confirm
+    await tester.tap(find.byKey(const ValueKey('issue_detail_more_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除问题'));
+    await tester.pumpAndSettle();
+    expect(find.text('确认删除问题'), findsOneWidget);
+
+    await tester.tap(find.text('永久删除'));
+    await tester.pumpAndSettle();
+
+    expect(deleteCalled, isTrue);
+    expect(poppedResult, isTrue);
+    expect(find.text('OPEN_DETAIL'), findsOneWidget);
+  });
+
+  testWidgets(
+      'IssueListScreen supports asc/desc sorting before & after keyword search without duplicating #973 at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final db = _InMemoryAppDatabase();
+    const server = ServerConnection(
+      id: 's-sort',
+      name: 'Test Server',
+      baseUrl: 'https://example.test',
+      apiKey: 'secret',
+      isDefault: true,
+      lastProjectId: 2,
+    );
+    await db.upsertServer(server);
+
+    const meta = RedmineMetadata(
+      user: RedmineUser(id: 18, login: 'bob', name: 'Bob'),
+      projects: [
+        RedmineProject(id: 2, identifier: 'hse', name: 'HSE Finding'),
+      ],
+      trackers: [RedmineTracker(id: 1, name: 'Finding')],
+      statuses: [RedmineStatus(id: 1, name: 'New')],
+      priorities: [RedminePriority(id: 2, name: 'D', isDefault: true)],
+      customFields: [
+        RedmineCustomFieldDef(
+          id: 6,
+          name: 'Unit',
+          fieldFormat: 'list',
+          possibleValues: [
+            RedmineCustomFieldPossibleValue(
+              value: '5402成品仓库',
+              label: '5402成品仓库',
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final allIssues = [
+      {
+        'id': 1009,
+        'project': {'id': 2, 'name': 'HSE Finding'},
+        'tracker': {'id': 1, 'name': 'Finding'},
+        'status': {'id': 1, 'name': 'New'},
+        'priority': {'id': 2, 'name': 'D'},
+        'author': {'id': 1, 'name': 'Alice'},
+        'subject': '桌面卫生整理',
+        'description': '',
+        'custom_fields': [
+          {'id': 6, 'name': 'Unit', 'value': '5402成品仓库'},
+        ],
+        'attachments': [],
+      },
+      for (var i = 1008; i > 973; i--)
+        {
+          'id': i,
+          'project': {'id': 2, 'name': 'HSE Finding'},
+          'tracker': {'id': 1, 'name': 'Finding'},
+          'status': {'id': 1, 'name': 'New'},
+          'priority': {'id': 2, 'name': 'D'},
+          'author': {'id': 1, 'name': 'Alice'},
+          'subject': '其他区域巡检项 #$i',
+          'description': '',
+          'custom_fields': [
+            {'id': 6, 'name': 'Unit', 'value': 'U100'},
+          ],
+          'attachments': [],
+        },
+      {
+        'id': 973,
+        'project': {'id': 2, 'name': 'HSE Finding'},
+        'tracker': {'id': 1, 'name': 'Finding'},
+        'status': {'id': 1, 'name': 'New'},
+        'priority': {'id': 2, 'name': 'D'},
+        'author': {'id': 1, 'name': 'Alice'},
+        'subject': '成品仓库 电焊机接头绝缘套筒缺失',
+        'description': '',
+        'custom_fields': [
+          {'id': 6, 'name': 'Unit', 'value': '5402成品仓库'},
+        ],
+        'attachments': [],
+      },
+    ];
+
+    final requestedSorts = <String>[];
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    dio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path == '/projects/2/issues.json') {
+        final sort = opts.queryParameters['sort']?.toString() ?? 'id:desc';
+        final offset = (opts.queryParameters['offset'] as num?)?.toInt() ?? 0;
+        final limit = (opts.queryParameters['limit'] as num?)?.toInt() ?? 25;
+        requestedSorts.add(sort);
+
+        final ordered = sort.endsWith(':asc')
+            ? allIssues.reversed.toList()
+            : List<Map<String, dynamic>>.from(allIssues);
+        final slice = offset >= ordered.length
+            ? const <Map<String, dynamic>>[]
+            : ordered.sublist(
+                offset,
+                (offset + limit) > ordered.length
+                    ? ordered.length
+                    : (offset + limit),
+              );
+        return ResponseBody.fromString(
+          jsonEncode({
+            'issues': slice,
+            'total_count': ordered.length,
+            'offset': offset,
+            'limit': limit,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          activeServerProvider.overrideWithValue(server),
+          apiClientProvider.overrideWithValue(
+            RedmineApiClient(server, dioOverride: dio),
+          ),
+          metadataProvider.overrideWith((_) async => meta),
+        ],
+        child: const MaterialApp(home: IssueListScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(requestedSorts.last, 'id:desc');
+    expect(find.text('排序: 编号 #ID'), findsOneWidget);
+    expect(find.text('降序'), findsOneWidget);
+
+    // Expand filter drawer and search "成品仓库"
+    await tester.tap(find.byIcon(Icons.filter_alt));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '成品仓库');
+    await tester.tap(find.text('筛选'));
+    await tester.pumpAndSettle();
+
+    // Matches both #1009 and #973 once each, zero duplicates, accurate count
+    expect(find.text('#1009'), findsOneWidget);
+    expect(find.text('#973'), findsOneWidget);
+    expect(find.text('共匹配 2 条'), findsOneWidget);
+    expect(find.textContaining('加载更多'), findsNothing);
+
+    // Toggle sort direction to Ascending WHILE filtered -> #973 comes before #1009
+    await tester.tap(find.byKey(const ValueKey('issue_list_sort_dir_btn')));
+    await tester.pumpAndSettle();
+    expect(requestedSorts.last, 'id:asc');
+    expect(find.text('升序'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('#973')).dy,
+      lessThan(tester.getTopLeft(find.text('#1009')).dy),
+    );
+
+    // Collapse filter drawer -> active filter summary bar is visible -> tap clear
+    await tester.tap(find.byIcon(Icons.filter_alt_off));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已筛选: "成品仓库"'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('issue_list_clear_filters_btn')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已筛选:'), findsNothing);
+    expect(find.text('共 37 条'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Switching servers waits for new metadata and never hits 404 on old projectId at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    const serverA = ServerConnection(
+      id: 'srv-a',
+      name: 'OldSrv',
+      baseUrl: 'https://old.example.test',
+      apiKey: 'key-a',
+      isDefault: true,
+    );
+    const serverB = ServerConnection(
+      id: 'srv-b',
+      name: 'PMMA',
+      baseUrl: 'https://pmma.example.test',
+      apiKey: 'key-b',
+      isDefault: true,
+    );
+
+    const metaA = RedmineMetadata(
+      serverId: 'srv-a',
+      projects: [
+        RedmineProject(id: 10, identifier: 'old-proj', name: 'Old Project'),
+      ],
+      trackers: [RedmineTracker(id: 1, name: 'Punch')],
+      statuses: [RedmineStatus(id: 1, name: 'New', isClosed: false)],
+      priorities: [RedminePriority(id: 3, name: 'C', isDefault: true)],
+    );
+    const metaB = RedmineMetadata(
+      serverId: 'srv-b',
+      projects: [
+        RedmineProject(id: 2, identifier: 'internal-test', name: 'Internal Test'),
+      ],
+      trackers: [RedmineTracker(id: 1, name: 'Finding')],
+      statuses: [RedmineStatus(id: 1, name: 'New', isClosed: false)],
+      priorities: [RedminePriority(id: 3, name: 'C', isDefault: true)],
+    );
+
+    final requestsByHost = <String>[];
+    final dioA = Dio(BaseOptions(baseUrl: 'https://old.example.test'));
+    dioA.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      requestsByHost.add('A:${opts.path}');
+      if (opts.path == '/projects/10/issues.json') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'issues': [
+              {
+                'id': 101,
+                'project': {'id': 10, 'name': 'Old Project'},
+                'tracker': {'id': 1, 'name': 'Punch'},
+                'status': {'id': 1, 'name': 'New'},
+                'priority': {'id': 3, 'name': 'C'},
+                'author': {'id': 1, 'name': 'Alice'},
+                'subject': 'Old server issue',
+                'description': '',
+                'custom_fields': [],
+                'attachments': [],
+              },
+            ],
+            'total_count': 1,
+            'offset': 0,
+            'limit': 25,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    final dioB = Dio(BaseOptions(baseUrl: 'https://pmma.example.test'));
+    dioB.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      requestsByHost.add('B:${opts.path}');
+      if (opts.path == '/projects/2/issues.json') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'issues': [
+              {
+                'id': 201,
+                'project': {'id': 2, 'name': 'Internal Test'},
+                'tracker': {'id': 1, 'name': 'Finding'},
+                'status': {'id': 1, 'name': 'New'},
+                'priority': {'id': 3, 'name': 'C'},
+                'author': {'id': 2, 'name': 'Bob'},
+                'subject': 'PMMA Internal Test issue',
+                'description': '',
+                'custom_fields': [],
+                'attachments': [],
+              },
+            ],
+            'total_count': 1,
+            'offset': 0,
+            'limit': 25,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      // Old project ID /projects/10/issues.json would 404 on PMMA!
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    final currentSrvProvider = StateProvider<ServerConnection>((_) => serverA);
+    final serverBMetaCompleter = Completer<RedmineMetadata>();
+
+    late WidgetRef capturedRef;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          activeServerProvider.overrideWith((ref) => ref.watch(currentSrvProvider)),
+          apiClientProvider.overrideWith((ref) {
+            final s = ref.watch(activeServerProvider)!;
+            return RedmineApiClient(
+              s,
+              dioOverride: s.id == 'srv-a' ? dioA : dioB,
+            );
+          }),
+          metadataProvider.overrideWith((ref) async {
+            final s = ref.watch(activeServerProvider);
+            if (s?.id == 'srv-a') return metaA;
+            return serverBMetaCompleter.future;
+          }),
+        ],
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              capturedRef = ref;
+              return const IssueListScreen();
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('#101'), findsOneWidget);
+    expect(find.text('OldSrv'), findsOneWidget);
+
+    // Switch to new server PMMA while its metadata is still loading
+    capturedRef.read(currentSrvProvider.notifier).state = serverB;
+    await tester.pump();
+    await tester.pump();
+
+    // PMMA must NEVER receive /projects/10/issues.json from the old server!
+    expect(requestsByHost.contains('B:/projects/10/issues.json'), isFalse);
+    expect(find.text('PMMA'), findsOneWidget);
+
+    // Now PMMA's metadata resolves with Internal Test (id: 2)
+    serverBMetaCompleter.complete(metaB);
+    await tester.pumpAndSettle();
+
+    expect(requestsByHost.contains('B:/projects/10/issues.json'), isFalse);
+    expect(requestsByHost.contains('B:/projects/2/issues.json'), isTrue);
+    expect(find.text('#201'), findsOneWidget);
+    expect(find.text('PMMA Internal Test issue'), findsOneWidget);
+    expect(find.text('Internal Test'), findsOneWidget);
+  });
+
+  testWidgets(
+      'IssueListScreen falls back to All Projects on project 404 and formats 404 errors at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    const server = ServerConnection(
+      id: 'srv-404',
+      name: 'PMMA',
+      baseUrl: 'https://pmma.example.test',
+      apiKey: 'key-404',
+      isDefault: true,
+    );
+    await db.upsertServer(server);
+
+    const meta = RedmineMetadata(
+      serverId: 'srv-404',
+      projects: [
+        RedmineProject(id: 99, identifier: 'no-issues', name: 'No Issues'),
+      ],
+      trackers: [RedmineTracker(id: 1, name: 'Finding')],
+      statuses: [RedmineStatus(id: 1, name: 'New', isClosed: false)],
+      priorities: [RedminePriority(id: 3, name: 'C', isDefault: true)],
+    );
+
+    var failAllIssuesToo = false;
+    final dio = Dio(BaseOptions(baseUrl: 'https://pmma.example.test'));
+    dio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path == '/projects/99/issues.json') {
+        return ResponseBody.fromString('{"status": 404}', 404);
+      }
+      if (opts.path == '/issues.json' && !failAllIssuesToo) {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'issues': [
+              {
+                'id': 501,
+                'project': {'id': 2, 'name': 'Other Project'},
+                'tracker': {'id': 1, 'name': 'Finding'},
+                'status': {'id': 1, 'name': 'New'},
+                'priority': {'id': 3, 'name': 'C'},
+                'author': {'id': 1, 'name': 'Alice'},
+                'subject': 'Fallback All-Projects Issue',
+                'description': '',
+                'custom_fields': [],
+                'attachments': [],
+              },
+            ],
+            'total_count': 1,
+            'offset': 0,
+            'limit': 25,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      return ResponseBody.fromString('{"status": 404}', 404);
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          activeServerProvider.overrideWithValue(server),
+          apiClientProvider.overrideWithValue(
+            RedmineApiClient(server, dioOverride: dio),
+          ),
+          metadataProvider.overrideWith((_) async => meta),
+        ],
+        child: const MaterialApp(home: IssueListScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Auto-fell back to /issues.json and showed #501 + localized fallback SnackBar
+    expect(find.text('#501'), findsOneWidget);
+    expect(find.text('Fallback All-Projects Issue'), findsOneWidget);
+    expect(find.text('全部项目'), findsOneWidget);
+    expect(find.textContaining('全部项目'), findsWidgets);
+
+    // Pump with a fresh cache & failing /issues.json to verify localized 404 UI
+    failAllIssuesToo = true;
+    final db2 = _InMemoryAppDatabase();
+    await db2.upsertServer(server);
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('part_b'),
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db2),
+          activeServerProvider.overrideWithValue(server),
+          apiClientProvider.overrideWithValue(
+            RedmineApiClient(server, dioOverride: dio),
+          ),
+          metadataProvider.overrideWith((_) async => meta),
+        ],
+        child: const MaterialApp(home: IssueListScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('目标不存在或 URL 有误（HTTP 404）'), findsOneWidget);
+    expect(find.textContaining('DioException'), findsNothing);
+    expect(find.text('重试'), findsOneWidget);
+  });
+
+  testWidgets('ServersScreen pops back to parent after saving a new default server',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    await db.upsertServer(
+      const ServerConnection(
+        id: 'srv-old',
+        name: 'Existing',
+        baseUrl: 'https://old.example.test',
+        apiKey: 'k1',
+        isDefault: true,
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const ServersScreen()),
+                  ),
+                  child: const Text('打开服务器管理'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('打开服务器管理'));
+    await tester.pumpAndSettle();
+    expect(find.text('Redmine 服务器管理'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.add).first);
+    await tester.pumpAndSettle();
+    expect(find.text('新增 Redmine 服务器'), findsOneWidget);
+
+    final fields = find.byType(TextFormField);
+    // Field 0: name (leave empty to derive), Field 1: URL, Field 2: API Key
+    await tester.enterText(fields.at(1), 'https://pmma.example.test/pmma');
+    await tester.enterText(fields.at(2), 'pmma-api-key');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    // Both dialog and ServersScreen popped automatically back to parent screen
+    expect(find.text('打开服务器管理'), findsOneWidget);
+    expect(find.text('Redmine 服务器管理'), findsNothing);
+    final saved = await db.listServers();
+    expect(saved.length, 2);
+    expect(
+      saved.firstWhere((s) => s.baseUrl.contains('pmma')).isDefault,
+      isTrue,
+    );
+  });
+}
