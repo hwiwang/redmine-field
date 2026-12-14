@@ -4,10 +4,15 @@ import '../data/api/redmine_api_client.dart';
 import '../data/local/app_database.dart';
 import '../data/models/app_settings.dart';
 import '../data/models/redmine_models.dart';
+import '../services/local_file_store.dart';
 import '../services/outbox_sync_service.dart';
 import '../services/voice_input_service.dart';
 
-final appDatabaseProvider = Provider<AppDatabase>((ref) => AppDatabase());
+final appDatabaseProvider = Provider<AppDatabase>((ref) {
+  final db = AppDatabase();
+  LocalFileStore.configureBlobDatabase(db);
+  return db;
+});
 
 final voiceInputServiceProvider = Provider<VoiceInputService>((ref) {
   final svc = VoiceInputService();
@@ -208,7 +213,21 @@ class OutboxNotifier extends StateNotifier<List<OutboxDraft>> {
   }
 
   Future<void> deleteDraft(String id) async {
+    final existing = await _db.listOutboxDrafts();
+    final target = existing.cast<OutboxDraft?>().firstWhere(
+          (d) => d?.id == id,
+          orElse: () => null,
+        );
     await _db.deleteOutboxDraft(id);
+    if (target != null && target.photoPaths.isNotEmpty) {
+      final stillReferenced = <String>{
+        for (final d in existing)
+          if (d.id != id) ...d.photoPaths,
+      };
+      await LocalFileStore.deleteAll(
+        target.photoPaths.where((path) => !stillReferenced.contains(path)),
+      );
+    }
     await reload();
   }
 

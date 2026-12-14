@@ -7,6 +7,7 @@ import '../../data/api/redmine_api_client.dart';
 import '../../data/models/redmine_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/app_providers.dart';
+import '../../services/local_file_store.dart';
 import '../../services/photo_processor.dart';
 import '../../utils/redmine_validation_helper.dart';
 import '../widgets/authenticated_image.dart';
@@ -647,6 +648,10 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
         uploadedPhotos: uploaded,
         targetPhotoCfId: uploaded.isNotEmpty ? _targetPhotoCfId : null,
       );
+
+      if (_photoPaths.isNotEmpty) {
+        await LocalFileStore.deleteAll(_photoPaths);
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

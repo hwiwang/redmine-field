@@ -29,6 +29,8 @@ class VoiceInputService {
   bool _speechInitialized = false;
   String? _preferredLocaleId;
   String? _recordingPath;
+  String _recordingFilename = 'voice.m4a';
+  String _recordingMimeType = 'audio/mp4';
 
   Future<bool> startSystemListening({
     required void Function(VoiceSessionResult result) onResult,
@@ -96,16 +98,35 @@ class VoiceInputService {
     }
 
     if (kIsWeb) {
-      const virtualPath = 'web_audio_recording.webm';
-      _recordingPath = virtualPath;
+      var encoder = AudioEncoder.opus;
+      var filename = 'voice.webm';
+      var mimeType = 'audio/webm';
+      try {
+        if (!await _recorder.isEncoderSupported(AudioEncoder.opus)) {
+          if (await _recorder.isEncoderSupported(AudioEncoder.aacLc)) {
+            encoder = AudioEncoder.aacLc;
+            filename = 'voice.m4a';
+            mimeType = 'audio/mp4';
+          } else if (await _recorder.isEncoderSupported(AudioEncoder.wav)) {
+            encoder = AudioEncoder.wav;
+            filename = 'voice.wav';
+            mimeType = 'audio/wav';
+          }
+        }
+      } catch (_) {
+        // Keep opus default if browser does not expose encoder probe
+      }
+      _recordingPath = filename;
+      _recordingFilename = filename;
+      _recordingMimeType = mimeType;
       await _recorder.start(
-        const RecordConfig(
-          encoder: AudioEncoder.opus,
+        RecordConfig(
+          encoder: encoder,
           bitRate: 64000,
           sampleRate: 16000,
           numChannels: 1,
         ),
-        path: virtualPath,
+        path: filename,
       );
       return true;
     }
@@ -113,6 +134,8 @@ class VoiceInputService {
     final tempDir = await getTemporaryDirectory();
     final path = p.join(tempDir.path, 'voice_${const Uuid().v4()}.m4a');
     _recordingPath = path;
+    _recordingFilename = p.basename(path);
+    _recordingMimeType = 'audio/mp4';
 
     await _recorder.start(
       const RecordConfig(
@@ -158,7 +181,7 @@ class VoiceInputService {
         : '$base/audio/transcriptions';
 
     final bytes = await LocalFileStore.readBytes(audioPath);
-    final filename = kIsWeb ? 'voice.webm' : p.basename(audioPath);
+    final filename = kIsWeb ? _recordingFilename : p.basename(audioPath);
 
     final formMap = <String, dynamic>{
       'model': settings.cloudAsrModel.trim().isEmpty
@@ -200,7 +223,7 @@ class VoiceInputService {
   ) async {
     final bytes = await LocalFileStore.readBytes(audioPath);
     final b64 = base64Encode(bytes);
-    final mimeType = kIsWeb ? 'audio/webm' : 'audio/mp4';
+    final mimeType = kIsWeb ? _recordingMimeType : 'audio/mp4';
     final model = settings.cloudAsrModel.trim().isEmpty
         ? 'gemini-2.5-flash'
         : settings.cloudAsrModel.trim();

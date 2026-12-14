@@ -1,10 +1,15 @@
 FROM nginx:1.27-alpine
 
 ENV REDMINE_UPSTREAM=https://redmine.example.com
+ENV ALLOWED_REDMINE_HOSTS=
+ENV CORS_ALLOWED_ORIGINS=
 
 COPY build/web /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/templates/default.conf.template
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh && chmod +x /usr/local/bin/docker-entrypoint.sh
 
 EXPOSE 80
 
-CMD ["/bin/sh", "-c", "sed \"s|__REDMINE_UPSTREAM__|${REDMINE_UPSTREAM}|g\" /etc/nginx/templates/default.conf.template > /tmp/default.conf && sed -i \"s|127.0.0.11 8.8.8.8|$(awk '/^nameserver/{print $2}' /etc/resolv.conf | tr '\n' ' ')|g\" /tmp/default.conf && mv /tmp/default.conf /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
+CMD ["/usr/local/bin/docker-entrypoint.sh"]

@@ -8,6 +8,7 @@ import '../../data/api/redmine_api_client.dart';
 import '../../data/models/redmine_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/app_providers.dart';
+import '../../services/local_file_store.dart';
 import '../../services/photo_processor.dart';
 import '../../utils/redmine_validation_helper.dart';
 import '../widgets/authenticated_image.dart';
@@ -694,6 +695,14 @@ class _CreateIssueScreenState extends ConsumerState<CreateIssueScreen> {
         await ref
             .read(outboxProvider.notifier)
             .deleteDraft(widget.editingDraft!.id);
+      }
+      if (_photoPaths.isNotEmpty) {
+        final stillReferenced = <String>{
+          for (final d in ref.read(outboxProvider)) ...d.photoPaths,
+        };
+        await LocalFileStore.deleteAll(
+          _photoPaths.where((path) => !stillReferenced.contains(path)),
+        );
       }
 
       if (mounted) {

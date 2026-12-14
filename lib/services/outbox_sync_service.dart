@@ -94,6 +94,15 @@ class OutboxSyncService {
       }
 
       await db.deleteOutboxDraft(working.id);
+      if (working.photoPaths.isNotEmpty) {
+        final remaining = await db.listOutboxDrafts();
+        final stillReferenced = <String>{
+          for (final d in remaining) ...d.photoPaths,
+        };
+        await LocalFileStore.deleteAll(
+          working.photoPaths.where((path) => !stillReferenced.contains(path)),
+        );
+      }
     } catch (err) {
       final valErr = tryExtractRedmineValidationError(err);
       final cleanMsg = valErr != null ? valErr.formattedMessage : err.toString();

@@ -1309,4 +1309,85 @@ void main() {
     expect(allMatchedIds.toSet(), {1009, 973});
     expect(allMatchedIds.length, 2);
   });
+
+  test('resolveEffectiveEndpoint routes external Web URLs through /redmine-proxy with X-Redmine-Target', () {
+    final native = RedmineApiClient.resolveEffectiveEndpoint(
+      'https://redmine.example.com/project',
+      isWeb: false,
+      webOrigin: 'https://pwa.example.com',
+    );
+    expect(native.baseUrl, 'https://redmine.example.com/project');
+    expect(native.proxyTargetHeader, isNull);
+
+    final webExternal = RedmineApiClient.resolveEffectiveEndpoint(
+      'https://redmine.example.com/project',
+      isWeb: true,
+      webOrigin: 'https://pwa.example.com',
+    );
+    expect(webExternal.baseUrl, 'https://pwa.example.com/redmine-proxy');
+    expect(webExternal.proxyTargetHeader, 'https://redmine.example.com/project');
+
+    final webSameOrigin = RedmineApiClient.resolveEffectiveEndpoint(
+      'https://pwa.example.com/redmine',
+      isWeb: true,
+      webOrigin: 'https://pwa.example.com',
+    );
+    expect(webSameOrigin.baseUrl, 'https://pwa.example.com/redmine');
+    expect(webSameOrigin.proxyTargetHeader, isNull);
+
+    final webExplicitProxy = RedmineApiClient.resolveEffectiveEndpoint(
+      'https://pwa.example.com/redmine-proxy/extra',
+      isWeb: true,
+      webOrigin: 'https://pwa.example.com',
+    );
+    expect(webExplicitProxy.baseUrl, 'https://pwa.example.com/redmine-proxy');
+    expect(webExplicitProxy.proxyTargetHeader, isNull);
+  });
+
+  test('resolveAttachmentRequestPath strips same-host sub-path on Web while preserving sibling prefixes and queries', () {
+    expect(
+      RedmineApiClient.resolveAttachmentRequestPath(
+        '/attachments/download/12/a.jpg',
+        normalizedBaseUrl: 'https://redmine.example.com/sub',
+        isWeb: false,
+      ),
+      'https://redmine.example.com/sub/attachments/download/12/a.jpg',
+    );
+
+    expect(
+      RedmineApiClient.resolveAttachmentRequestPath(
+        'attachments/download/12/a.jpg',
+        normalizedBaseUrl: 'https://redmine.example.com/sub',
+        isWeb: true,
+      ),
+      '/attachments/download/12/a.jpg',
+    );
+
+    expect(
+      RedmineApiClient.resolveAttachmentRequestPath(
+        'https://redmine.example.com/sub/attachments/download/12/a.jpg?key=abc',
+        normalizedBaseUrl: 'https://redmine.example.com/sub',
+        isWeb: true,
+      ),
+      '/attachments/download/12/a.jpg?key=abc',
+    );
+
+    expect(
+      RedmineApiClient.resolveAttachmentRequestPath(
+        'https://redmine.example.com/sub-other/attachments/12/a.jpg',
+        normalizedBaseUrl: 'https://redmine.example.com/sub',
+        isWeb: true,
+      ),
+      '/sub-other/attachments/12/a.jpg',
+    );
+
+    expect(
+      RedmineApiClient.resolveAttachmentRequestPath(
+        'https://cdn.other.test/files/12.jpg',
+        normalizedBaseUrl: 'https://redmine.example.com/sub',
+        isWeb: true,
+      ),
+      'https://cdn.other.test/files/12.jpg',
+    );
+  });
 }

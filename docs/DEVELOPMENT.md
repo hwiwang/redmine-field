@@ -26,7 +26,7 @@
 | :--- | :--- | :--- |
 | **HTTP 底层适配器** | `lib/data/api/http_adapter_io.dart`（`IOHttpClientAdapter`，支持 `allowUnsafeSsl` 自签名证书放行） | `lib/data/api/http_adapter_web.dart`（空实现，由浏览器与 Nginx 代理处理 TLS） |
 | **SQLite 数据库工厂** | `lib/data/local/db_factory_io.dart`（默认原生 `sqflite` 工厂） | `lib/data/local/db_factory_web.dart`（`databaseFactory = databaseFactoryFfiWeb`） |
-| **本地文件存储** | `lib/services/local_file_store_io.dart`（磁盘文件系统读写） | `lib/services/local_file_store_web.dart`（内存/虚拟存储适配） |
+| **本地文件存储** | `lib/services/local_file_store_io.dart`（磁盘文件系统读写） | `lib/services/local_file_store.dart` + `local_file_store_web.dart`（SQLite `local_blobs` 二进制存储 + Blob/Data URI 读取） |
 
 ```text
 ┌─────────────────────────────────────────────────────────────┐
@@ -73,7 +73,7 @@
   - 当开启 `allowUnsafeSsl = true` 时，通过自定义 `IOHttpClientAdapter` 放行自签名证书，适配企业内网自建 HTTPS 站点。
 - **Web (PWA) 端（`kIsWeb`）**：
   - 若配置的 `baseUrl` 为外部站点（非当前站点 `Uri.base.origin` 且不包含 `/redmine-proxy`），客户端自动将 `Dio.options.baseUrl` 重写为 `<Uri.base.origin>/redmine-proxy`，同时注入请求头 `X-Redmine-Target: <server.normalizedBaseUrl>`。
-  - Nginx 接收 `/redmine-proxy/<path>` 请求后，根据 `X-Redmine-Target` 动态路由至对应 Redmine 服务器（支持带子路径的目标地址，如 `https://redmine.ctci.com/shssbr`），从而在浏览器端无 CORS 报错地支持任意数量的不同 Redmine 实例。
+  - Nginx 接收 `/redmine-proxy/<path>` 请求后，先按 `ALLOWED_REDMINE_HOSTS` 白名单校验目标主机，再根据 `X-Redmine-Target` 动态路由至对应 Redmine 服务器（支持带子路径的目标地址，如 `https://redmine.example.com/project`），从而在浏览器端无 CORS 报错地安全支持多台 Redmine 实例。
 
 ### 3.2 非管理员权限回退（HTML 表单 Schema 解析）
 Redmine 默认仅允许管理员调用 `GET /custom_fields.json`；普通巡检人员调用该接口会收到 `HTTP 403`。为保证普通账号仍能正确渲染必填星号（`*`）和下拉列表选项，客户端采用三级降级策略：
@@ -99,7 +99,7 @@ Redmine 默认仅允许管理员调用 `GET /custom_fields.json`；普通巡检�
 
 ## 4. 本地 SQLite 数据库结构 (`lib/data/local/app_database.dart`)
 
-数据库文件名为 `redmine_field.db`（当前 Schema `version: 1`），在 Android/iOS 中落盘于应用私有 SQLite 目录，在 Web 端通过 `sqflite_common_ffi_web` 持久化至浏览器 IndexedDB（`sqflite_databases`），包含 5 张核心数据表：
+数据库文件名为 `redmine_field.db`（当前 Schema `version: 2`，支持 `v1 -> v2` 自动无损迁移），在 Android/iOS 中落盘于应用私有 SQLite 目录，在 Web 端通过 `sqflite_common_ffi_web` 持久化至浏览器 IndexedDB（`sqflite_databases`），包含 6 张核心数据表：
 
 | 表名 | 主键 | 存储内容 |
 | :--- | :--- | :--- |
@@ -108,16 +108,17 @@ Redmine 默认仅允许管理员调用 `GET /custom_fields.json`；普通巡检�
 | `issues_cache` | `cache_key` (TEXT) | 列表查询结果离线缓存 |
 | `field_defaults` | `scope_key` (TEXT) | 复用了三种作用域键值：<br>• `<serverId>::<projectId>`：连续巡检记忆的默认字段值<br>• `learned_required::<serverId>::<projectId>::<trackerId>`：422 学习到的必填字段 ID<br>• `form_schema::<serverId>::<projectId>::<trackerId>`：HTML 解析得到的表单 Schema |
 | `outbox_drafts` | `id` (TEXT) | 离线新建/闭环草稿（载荷 JSON、本地图片路径列表、已上传 `uploaded_tokens_json`、重试次数与错误信息） |
+| `local_blobs` | `blob_key` (TEXT) | Web (PWA) 端现场压缩照片与草稿附件的原始二进制 `BLOB`（替代 `localStorage` 避免 5 MB 上限），提交/同步/删草稿后自动清理未引用项 |
 
 ---
 
 ## 5. 三端平台配置要点（Web / Android / iOS）
 
 ### Web (PWA + Nginx 动态代理)
-- **动态多目标反向代理（`nginx.conf`）：**
-  - 使用 `map $http_x_redmine_target $dynamic_redmine_upstream` 校验并提取合法的 `http(s)://...` 目标地址；若请求未提供 `X-Redmine-Target`，回退至容器环境变量 `REDMINE_UPSTREAM`。
-  - 在 `location /redmine-proxy/` 中对常规响应和 `OPTIONS` 预检请求均放行 `X-Redmine-Target`、`Authorization`、`X-Redmine-API-Key` 等请求头，并开启 `proxy_ssl_verify off;` 兼容自签名证书站点。
-  - `Dockerfile` 启动时自动将 `/etc/resolv.conf` 中的 DNS 写入 `resolver` 指令，保证动态变量 `proxy_pass` 的域名实时解析正常。
+- **动态多目标反向代理与安全加固（`nginx.conf` + `docker-entrypoint.sh`）：**
+  - 启动脚本根据 `ALLOWED_REDMINE_HOSTS` 动态生成 `map $http_x_redmine_target $redmine_target_allowed` 白名单规则（留空时默认仅放行 `REDMINE_UPSTREAM` 主机，未授权目标返回 `403`）；未提供 `X-Redmine-Target` 时回退至 `REDMINE_UPSTREAM`。
+  - 默认仅允许同源 PWA 访问（`CORS_ALLOWED_ORIGINS` 为空时不输出任意反射 `Access-Control-Allow-Origin` / `Credentials`）；必要时可配置逗号分隔的允许 Origin 列表。
+  - 在 `location /redmine-proxy/` 中启用 `proxy_ssl_server_name on;`（确保 HTTPS SNI 虚拟主机正常握手）与 `proxy_ssl_verify off;`（兼容企业自签名证书），并由启动脚本自动写入 `/etc/resolv.conf` 的 DNS（兼容 IPv6 `[addr]` 格式）到 `resolver` 指令。
 - **SQLite WASM SharedWorker 运行时：**
   - `web/sqflite_sw.js` 与 `web/sqlite3.wasm` 必须位于 Web 站点根目录（`flutter build web` 会自动将其复制到 `build/web/`）。
   - 若缺少 `sqflite_sw.js`，Nginx 的 SPA 兜底规则（`try_files $uri $uri/ /index.html`）会返回 HTML 内容，导致浏览器控制台报 `Uncaught SyntaxError: Unexpected token '<'` 与 `SqfliteFfiWebException()`，使保存服务器配置卡在「保存中...」。

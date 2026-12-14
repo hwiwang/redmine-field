@@ -46,6 +46,7 @@ class _InMemoryAppDatabase extends AppDatabase {
   final Map<String, ProjectFormSchema> _formSchemas = {};
   final Map<String, RedmineMetadata> _metadataCache = {};
   final List<OutboxDraft> _drafts = [];
+  final Map<String, Uint8List> _blobs = {};
 
   @override
   Future<List<ServerConnection>> listServers() async => List.of(_servers);
@@ -166,6 +167,22 @@ class _InMemoryAppDatabase extends AppDatabase {
   @override
   Future<void> deleteOutboxDraft(String id) async {
     _drafts.removeWhere((d) => d.id == id);
+  }
+
+  @override
+  Future<void> saveBlob(String blobKey, Uint8List bytes) async {
+    _blobs[blobKey] = Uint8List.fromList(bytes);
+  }
+
+  @override
+  Future<Uint8List?> loadBlob(String blobKey) async => _blobs[blobKey];
+
+  @override
+  Future<bool> blobExists(String blobKey) async => _blobs.containsKey(blobKey);
+
+  @override
+  Future<void> deleteBlob(String blobKey) async {
+    _blobs.remove(blobKey);
   }
 }
 

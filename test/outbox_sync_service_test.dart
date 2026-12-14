@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:redmine_field/data/api/redmine_api_client.dart';
 import 'package:redmine_field/data/local/app_database.dart';
 import 'package:redmine_field/data/models/redmine_models.dart';
+import 'package:redmine_field/services/local_file_store.dart';
 import 'package:redmine_field/services/outbox_sync_service.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -39,7 +40,7 @@ void main() {
     final sqliteDb = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(
-        version: 1,
+        version: 2,
         onCreate: (db, _) => AppDatabase.createSchema(db),
       ),
     );
@@ -126,22 +127,164 @@ void main() {
       clientFactory: (s) => RedmineApiClient(s, dioOverride: dio),
     );
 
-    // 1st attempt: upload succeeds, PUT fails -> draft kept with cached token
+    // 1st attempt: upload succeeds, PUT fails -> draft & local photo kept with cached token
     final firstResult = await syncSvc.syncAllPending();
     expect(firstResult.failed, 1);
     expect(uploadCalls, 1);
+    expect(await photoFile.exists(), isTrue);
 
     final afterFail = await appDb.listOutboxDrafts();
     expect(afterFail.length, 1);
     expect(afterFail.first.status, OutboxStatus.failed);
     expect(afterFail.first.uploadedTokens[photoFile.path], '888.savedtoken');
 
-    // 2nd attempt: reuses cached token (uploadCalls stays 1!) and PUT succeeds -> draft deleted
+    // 2nd attempt: reuses cached token (uploadCalls stays 1!) and PUT succeeds -> draft & photo deleted
     final secondResult = await syncSvc.syncAllPending();
     expect(secondResult.succeeded, 1);
     expect(secondResult.failed, 0);
     expect(uploadCalls, 1);
     expect(await appDb.listOutboxDrafts(), isEmpty);
+    expect(await photoFile.exists(), isFalse);
+
+    await sqliteDb.close();
+    await tempDir.delete(recursive: true);
+  });
+
+  test('AppDatabase v1 -> v2 upgrade adds local_blobs and LocalFileStore manages web_blob lifecycle', () async {
+    final sqliteDb = await databaseFactoryFfi.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (db, _) async {
+          await db.execute('''
+            CREATE TABLE servers (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              base_url TEXT NOT NULL,
+              auth_type TEXT NOT NULL
+            )
+          ''');
+        },
+      ),
+    );
+
+    await AppDatabase.upgradeSchema(sqliteDb, 1, 2);
+    final appDb = AppDatabase(injectedDb: sqliteDb);
+    LocalFileStore.configureBlobDatabase(appDb);
+
+    final payload = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 42, 99]);
+    final blobPath = await LocalFileStore.saveVirtualBlob(
+      payload,
+      prefix: 'field',
+      extension: '.jpg',
+    );
+    expect(LocalFileStore.isVirtualWebPath(blobPath), isTrue);
+    expect(await LocalFileStore.exists(blobPath), isTrue);
+    expect(await LocalFileStore.readBytes(blobPath), payload);
+
+    await LocalFileStore.delete(blobPath);
+    expect(await LocalFileStore.exists(blobPath), isFalse);
+    expect(await appDb.loadBlob(blobPath), isNull);
+
+    await sqliteDb.close();
+  });
+
+  test('OutboxSyncService keeps shared local photo until last referencing draft completes', () async {
+    final tempDir = await Directory.systemTemp.createTemp('outbox_shared_');
+    final sharedPhoto = File(p.join(tempDir.path, 'shared.jpg'));
+    await sharedPhoto.writeAsBytes([1, 2, 3, 4]);
+
+    final sqliteDb = await databaseFactoryFfi.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 2,
+        onCreate: (db, _) => AppDatabase.createSchema(db),
+      ),
+    );
+    final appDb = AppDatabase(injectedDb: sqliteDb);
+
+    const server = ServerConnection(
+      id: 'srv1',
+      name: 'Test',
+      baseUrl: 'https://example.test',
+      apiKey: 'dummy',
+    );
+    await appDb.upsertServer(server);
+
+    final now = DateTime.now();
+    final draft1 = OutboxDraft(
+      id: 'd1',
+      serverId: 'srv1',
+      type: OutboxDraftType.create,
+      projectId: 1,
+      summary: 'Draft 1',
+      payload: {'project_id': 1, 'subject': 'Draft 1'},
+      photoPaths: [sharedPhoto.path],
+      createdAt: now,
+      updatedAt: now,
+    );
+    final draft2 = OutboxDraft(
+      id: 'd2',
+      serverId: 'srv1',
+      type: OutboxDraftType.create,
+      projectId: 1,
+      summary: 'Draft 2',
+      payload: {'project_id': 1, 'subject': 'Draft 2'},
+      photoPaths: [sharedPhoto.path],
+      createdAt: now.add(const Duration(seconds: 1)),
+      updatedAt: now.add(const Duration(seconds: 1)),
+    );
+    await appDb.upsertOutboxDraft(draft1);
+    await appDb.upsertOutboxDraft(draft2);
+
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    dio.httpClientAdapter = _MockUploadAdapter((opts) async {
+      if (opts.path == '/uploads.json') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'upload': {'token': '101.tok'}
+          }),
+          201,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      if (opts.path == '/issues.json' && opts.method == 'POST') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'issue': {
+              'id': 500,
+              'project': {'id': 1, 'name': 'P'},
+              'tracker': {'id': 1, 'name': 'T'},
+              'status': {'id': 1, 'name': 'New'},
+              'priority': {'id': 1, 'name': 'C'},
+              'author': {'id': 1, 'name': 'Tester'},
+              'subject': 'Created',
+              'attachments': [
+                {'id': 77, 'filename': 'shared.jpg', 'content_type': 'image/jpeg'},
+              ],
+            }
+          }),
+          201,
+          headers: {
+            Headers.contentTypeHeader: ['application/json']
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    final syncSvc = OutboxSyncService(
+      db: appDb,
+      clientFactory: (s) => RedmineApiClient(s, dioOverride: dio),
+    );
+
+    await syncSvc.syncSingleDraft(draft1, server);
+    expect(await sharedPhoto.exists(), isTrue);
+
+    await syncSvc.syncSingleDraft(draft2, server);
+    expect(await sharedPhoto.exists(), isFalse);
 
     await sqliteDb.close();
     await tempDir.delete(recursive: true);

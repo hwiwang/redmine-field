@@ -57,13 +57,23 @@
 
 仓库已将 `build/web/`（含 `sqflite_sw.js` 与 `sqlite3.wasm`）纳入 Git 版本控制，服务端无需安装 Flutter SDK 或手动拷贝构建产物。
 
-1. **在 VPS / Docker 主机拉取并启动容器：**
+1. **在 VPS / Docker 主机拉取并启动容器（公网部署必须配置目标白名单）：**
    ```bash
    git clone <仓库地址> /opt/redmine-field
    cd /opt/redmine-field
-   # 可选：在 docker-compose.yml 或 .env 中设置兜底 REDMINE_UPSTREAM
+   # 建议创建 .env 指定默认上游与允许代理的 Redmine 主机白名单（逗号分隔，支持 *.domain.com 与 host:port）
+   cat <<'EOF' > .env
+   REDMINE_UPSTREAM=https://redmine.example.com
+   ALLOWED_REDMINE_HOSTS=redmine.example.com,pmma.example.com
+   EOF
    docker compose up -d --build
    ```
+   > **安全说明（公网 VPS）：**
+   > - `ALLOWED_REDMINE_HOSTS` 留空时，容器默认**仅放行 `REDMINE_UPSTREAM` 所在主机**，访问其他未授权目标会返回 `HTTP 403`，防止成为开放代理 / SSRF 跳板。
+   > - 如需连接多台 Redmine，请将各台服务器的域名（或 `*.corp.com`、`host:port`）用英文逗号填入 `ALLOWED_REDMINE_HOSTS` 后重启容器。
+   > - 仅限纯内网可信环境时，才可将 `ALLOWED_REDMINE_HOSTS=*` 放行全部目标。
+   > - `CORS_ALLOWED_ORIGINS` 默认留空（仅同源 PWA 访问），避免向任意第三方站点反射带凭证的 CORS 头。
+
    后续更新只需执行：
    ```bash
    cd /opt/redmine-field
@@ -117,8 +127,9 @@ redmine-field/
 │   └── sqlite3.wasm              # SQLite WebAssembly 二进制
 ├── build/web/                    # 预编译好的 Web Release 静态产物（已纳入 Git 跟踪）
 ├── Dockerfile                    # 基于 nginx:1.27-alpine 的 PWA 镜像定义
+├── docker-entrypoint.sh          # 动态渲染 Nginx 白名单、CORS 与 DNS 配置的启动脚本
 ├── docker-compose.yml            # PWA 容器编排配置（默认映射 8088:80）
-├── nginx.conf                    # PWA 静态托管 + X-Redmine-Target 动态反向代理与 CORS 配置
+├── nginx.conf                    # PWA 静态托管 + X-Redmine-Target 白名单动态反代与 TLS SNI 配置
 ├── lib/
 │   ├── main.dart                 # 应用入口与跨平台数据库工厂初始化
 │   ├── data/

@@ -6,8 +6,10 @@ on:
       - main
     paths-ignore:
       - 'web/**'
+      - 'build/web/**'
       - 'nginx.conf'
       - 'Dockerfile'
+      - 'docker-entrypoint.sh'
       - 'docker-compose.yml'
       - 'docs/**'
       - '**.md'

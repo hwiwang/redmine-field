@@ -57,25 +57,19 @@ class RedmineApiClient {
       headers['Authorization'] = 'Basic $creds';
     }
 
-    final rawUrl = server.normalizedBaseUrl;
-    var effectiveBaseUrl = rawUrl;
-    if (kIsWeb && rawUrl.isNotEmpty) {
-      final proxyIdx = rawUrl.indexOf('/redmine-proxy');
-      if (proxyIdx >= 0) {
-        effectiveBaseUrl = rawUrl.substring(0, proxyIdx + '/redmine-proxy'.length);
-      } else {
-        final origin = Uri.base.origin;
-        if (origin.isNotEmpty && !rawUrl.startsWith(origin)) {
-          effectiveBaseUrl = '$origin/redmine-proxy';
-          headers['X-Redmine-Target'] = rawUrl;
-        }
-      }
+    final resolved = resolveEffectiveEndpoint(
+      server.normalizedBaseUrl,
+      isWeb: kIsWeb,
+      webOrigin: kIsWeb ? Uri.base.origin : '',
+    );
+    if (resolved.proxyTargetHeader != null) {
+      headers['X-Redmine-Target'] = resolved.proxyTargetHeader!;
     }
 
     _dio = dioOverride ??
         Dio(
           BaseOptions(
-            baseUrl: effectiveBaseUrl,
+            baseUrl: resolved.baseUrl,
             connectTimeout: const Duration(seconds: 20),
             receiveTimeout: const Duration(seconds: 45),
             sendTimeout: const Duration(seconds: 60),
@@ -89,6 +83,32 @@ class RedmineApiClient {
         allowUnsafeSsl: server.allowUnsafeSsl,
       );
     }
+  }
+
+  /// Resolves effective Dio `baseUrl` and optional `X-Redmine-Target` proxy header.
+  static ({String baseUrl, String? proxyTargetHeader}) resolveEffectiveEndpoint(
+    String rawBaseUrl, {
+    required bool isWeb,
+    required String webOrigin,
+  }) {
+    final rawUrl = rawBaseUrl.trim();
+    if (!isWeb || rawUrl.isEmpty) {
+      return (baseUrl: rawUrl, proxyTargetHeader: null);
+    }
+    final proxyIdx = rawUrl.indexOf('/redmine-proxy');
+    if (proxyIdx >= 0) {
+      return (
+        baseUrl: rawUrl.substring(0, proxyIdx + '/redmine-proxy'.length),
+        proxyTargetHeader: null,
+      );
+    }
+    if (webOrigin.isNotEmpty && !rawUrl.startsWith(webOrigin)) {
+      return (
+        baseUrl: '$webOrigin/redmine-proxy',
+        proxyTargetHeader: rawUrl,
+      );
+    }
+    return (baseUrl: rawUrl, proxyTargetHeader: null);
   }
 
   Future<RedmineMetadata> getMetadata() async {
@@ -304,6 +324,7 @@ class RedmineApiClient {
         res.statusCode == 403 ||
         RedmineFormSchemaParser.isLoginPage(body);
     if (needsWebLogin &&
+        !kIsWeb &&
         server.authType == ServerAuthType.basic &&
         server.username.trim().isNotEmpty &&
         server.password.isNotEmpty) {
@@ -741,6 +762,7 @@ class RedmineApiClient {
         res.statusCode == 403 ||
         RedmineFormSchemaParser.isLoginPage(body);
     if (needsWebLogin &&
+        !kIsWeb &&
         server.authType == ServerAuthType.basic &&
         server.username.trim().isNotEmpty &&
         server.password.isNotEmpty) {
@@ -828,23 +850,32 @@ class RedmineApiClient {
     return null;
   }
 
-  String _resolveAttachmentRequestPath(String urlOrPath) {
+  /// Resolves an attachment URL or relative path into the request path for Dio.
+  /// On Web (PWA), same-host absolute URLs are stripped back to relative paths
+  /// so requests stay on `/redmine-proxy` with `X-Redmine-Target`.
+  static String resolveAttachmentRequestPath(
+    String urlOrPath, {
+    required String normalizedBaseUrl,
+    required bool isWeb,
+  }) {
     final trimmed = urlOrPath.trim();
-    if (!kIsWeb) {
+    final base = normalizedBaseUrl.trim();
+    if (!isWeb) {
       return trimmed.startsWith('http')
           ? trimmed
-          : '${server.normalizedBaseUrl}${trimmed.startsWith('/') ? trimmed : '/$trimmed'}';
+          : '$base${trimmed.startsWith('/') ? trimmed : '/$trimmed'}';
     }
 
-    // Web (PWA): keep relative path so Dio routes through /redmine-proxy + X-Redmine-Target.
     if (!trimmed.startsWith('http')) {
       return trimmed.startsWith('/') ? trimmed : '/$trimmed';
     }
 
-    final base = server.normalizedBaseUrl;
     if (base.isNotEmpty && trimmed.startsWith(base)) {
       final rest = trimmed.substring(base.length);
-      return rest.startsWith('/') ? rest : '/$rest';
+      if (rest.isEmpty) return '/';
+      if (rest.startsWith('/') || rest.startsWith('?')) {
+        return rest.startsWith('/') ? rest : '/$rest';
+      }
     }
 
     final targetUri = Uri.tryParse(trimmed);
@@ -854,7 +885,8 @@ class RedmineApiClient {
         targetUri.host.toLowerCase() == baseUri.host.toLowerCase()) {
       final basePath = baseUri.path.replaceAll(RegExp(r'/+$'), '');
       var relPath = targetUri.path;
-      if (basePath.isNotEmpty && relPath.startsWith(basePath)) {
+      if (basePath.isNotEmpty &&
+          (relPath == basePath || relPath.startsWith('$basePath/'))) {
         relPath = relPath.substring(basePath.length);
       }
       if (!relPath.startsWith('/')) {
@@ -865,6 +897,13 @@ class RedmineApiClient {
 
     return trimmed;
   }
+
+  String _resolveAttachmentRequestPath(String urlOrPath) =>
+      resolveAttachmentRequestPath(
+        urlOrPath,
+        normalizedBaseUrl: server.normalizedBaseUrl,
+        isWeb: kIsWeb,
+      );
 
   Future<Uint8List> downloadAttachmentBytes(String urlOrPath) async {
     final resolved = _resolveAttachmentRequestPath(urlOrPath);
@@ -883,12 +922,12 @@ class RedmineApiClient {
     final res = await _dio.post<Map<String, dynamic>>(
       '/uploads.json',
       queryParameters: {'filename': filename},
-      data: Stream.fromIterable([bytes]),
+      data: kIsWeb ? bytes : Stream.fromIterable([bytes]),
       onSendProgress: onProgress,
       options: Options(
         headers: {
           'Content-Type': 'application/octet-stream',
-          Headers.contentLengthHeader: bytes.length,
+          if (!kIsWeb) Headers.contentLengthHeader: bytes.length,
         },
       ),
     );

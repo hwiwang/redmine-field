@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import '../models/redmine_models.dart';
@@ -18,10 +19,32 @@ class AppDatabase {
     final fullPath = p.join(dbPath, 'redmine_field.db');
     _db = await openDatabase(
       fullPath,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async => createSchema(db),
+      onUpgrade: (db, oldVersion, newVersion) async =>
+          upgradeSchema(db, oldVersion, newVersion),
     );
     return _db!;
+  }
+
+  static Future<void> upgradeSchema(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    if (oldVersion < 2) {
+      await _createLocalBlobsTable(db);
+    }
+  }
+
+  static Future<void> _createLocalBlobsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS local_blobs (
+        blob_key TEXT PRIMARY KEY,
+        bytes BLOB NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
   }
 
   static Future<void> createSchema(Database db) async {
@@ -85,6 +108,8 @@ class AppDatabase {
         updated_at TEXT NOT NULL
       )
     ''');
+
+    await _createLocalBlobsTable(db);
   }
 
   // === Servers ===
@@ -365,5 +390,57 @@ class AppDatabase {
   Future<void> deleteOutboxDraft(String id) async {
     final db = await database;
     await db.delete('outbox_drafts', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // === Local Binary Blobs (Web photo/draft storage) ===
+
+  Future<void> saveBlob(String blobKey, Uint8List bytes) async {
+    final db = await database;
+    await db.insert(
+      'local_blobs',
+      {
+        'blob_key': blobKey,
+        'bytes': bytes,
+        'created_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<Uint8List?> loadBlob(String blobKey) async {
+    final db = await database;
+    final rows = await db.query(
+      'local_blobs',
+      columns: ['bytes'],
+      where: 'blob_key = ?',
+      whereArgs: [blobKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final raw = rows.first['bytes'];
+    if (raw is Uint8List) return raw;
+    if (raw is List<int>) return Uint8List.fromList(raw);
+    return null;
+  }
+
+  Future<bool> blobExists(String blobKey) async {
+    final db = await database;
+    final rows = await db.query(
+      'local_blobs',
+      columns: ['blob_key'],
+      where: 'blob_key = ?',
+      whereArgs: [blobKey],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<void> deleteBlob(String blobKey) async {
+    final db = await database;
+    await db.delete(
+      'local_blobs',
+      where: 'blob_key = ?',
+      whereArgs: [blobKey],
+    );
   }
 }

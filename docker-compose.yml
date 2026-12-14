@@ -8,5 +8,12 @@ services:
     ports:
       - "8088:80"
     environment:
-      # 替换为你的真实 Redmine 地址（支持内网 HTTP 或自签名 HTTPS）
-      - REDMINE_UPSTREAM=https://redmine.example.com
+      # 默认兜底 Redmine 地址（支持内网 HTTP 或自签名 HTTPS）
+      - REDMINE_UPSTREAM=${REDMINE_UPSTREAM:-https://redmine.example.com}
+      # 允许通过 /redmine-proxy/ 访问的目标 Redmine 主机白名单（逗号分隔，支持 *.domain.com 与 host:port）
+      # 留空时默认仅放行 REDMINE_UPSTREAM 所在主机（公网 VPS 推荐始终显式配置）；
+      # 仅限内网受信环境可设为 * 放行全部目标。
+      # 示例：ALLOWED_REDMINE_HOSTS=redmine.example.com,pmma.example.com,*.corp.local:3000
+      - ALLOWED_REDMINE_HOSTS=${ALLOWED_REDMINE_HOSTS:-}
+      # 可选：允许跨源访问 /redmine-proxy/ 的前端 Origin（逗号分隔；默认留空仅允许同源 PWA 访问）
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}

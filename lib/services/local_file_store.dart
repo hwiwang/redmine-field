@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../data/local/app_database.dart';
 import 'local_file_store_io.dart'
     if (dart.library.html) 'local_file_store_web.dart' as platform_store;
 
@@ -13,17 +14,36 @@ import 'local_file_store_io.dart'
 ///
 /// - On Android/iOS/Desktop: stores files under `<AppDocs>/photos/` and returns
 ///   native filesystem paths.
-/// - On Flutter Web / PWA: stores Base64 blobs in `SharedPreferences` under
-///   `web_blob://<id>` keys (and reads `blob:` / `data:` URLs returned by
-///   `image_picker` / `record` via XHR/Fetch).
+/// - On Flutter Web / PWA: stores raw binary BLOBs in SQLite (`local_blobs`
+///   table backed by IndexedDB via `sqflite_common_ffi_web`) under
+///   `web_blob://<id>` keys, with transparent legacy fallback read/delete from
+///   `SharedPreferences` for blobs created prior to v2.
 class LocalFileStore {
   static const _uuid = Uuid();
   static const String webScheme = 'web_blob://';
+  static AppDatabase? _blobDb;
+
+  static void configureBlobDatabase(AppDatabase db) {
+    _blobDb = db;
+  }
+
+  static AppDatabase _resolveBlobDb() => _blobDb ??= AppDatabase();
 
   static bool isVirtualWebPath(String path) => path.startsWith(webScheme);
 
   static String _newVirtualPath(String prefix, String ext) =>
       '$webScheme${prefix}_${_uuid.v4()}$ext';
+
+  static Future<String> saveVirtualBlob(
+    Uint8List bytes, {
+    String prefix = 'photo',
+    String extension = '.jpg',
+  }) async {
+    final ext = extension.startsWith('.') ? extension : '.$extension';
+    final virtualPath = _newVirtualPath(prefix, ext);
+    await _resolveBlobDb().saveBlob(virtualPath, bytes);
+    return virtualPath;
+  }
 
   static Future<String> saveBytes(
     Uint8List bytes, {
@@ -33,10 +53,7 @@ class LocalFileStore {
   }) async {
     final ext = extension.startsWith('.') ? extension : '.$extension';
     if (kIsWeb) {
-      final virtualPath = _newVirtualPath(prefix, ext);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(virtualPath, base64Encode(bytes));
-      return virtualPath;
+      return saveVirtualBlob(bytes, prefix: prefix, extension: ext);
     }
 
     final baseDir = temporary
@@ -50,15 +67,21 @@ class LocalFileStore {
   }
 
   static Future<Uint8List> readBytes(String path) async {
-    if (kIsWeb) {
-      if (isVirtualWebPath(path)) {
+    if (isVirtualWebPath(path)) {
+      final dbBytes = await _resolveBlobDb().loadBlob(path);
+      if (dbBytes != null) {
+        return dbBytes;
+      }
+      if (kIsWeb) {
         final prefs = await SharedPreferences.getInstance();
         final b64 = prefs.getString(path);
-        if (b64 == null || b64.isEmpty) {
-          throw Exception('Web cached blob not found: $path');
+        if (b64 != null && b64.isNotEmpty) {
+          return base64Decode(b64);
         }
-        return base64Decode(b64);
       }
+      throw Exception('Web cached blob not found: $path');
+    }
+    if (kIsWeb) {
       if (path.startsWith('data:')) {
         final comma = path.indexOf(',');
         if (comma > 0) {
@@ -72,11 +95,17 @@ class LocalFileStore {
 
   static Future<bool> exists(String path) async {
     if (path.trim().isEmpty) return false;
-    if (kIsWeb) {
-      if (isVirtualWebPath(path)) {
+    if (isVirtualWebPath(path)) {
+      if (await _resolveBlobDb().blobExists(path)) {
+        return true;
+      }
+      if (kIsWeb) {
         final prefs = await SharedPreferences.getInstance();
         return prefs.containsKey(path);
       }
+      return false;
+    }
+    if (kIsWeb) {
       return path.startsWith('blob:') || path.startsWith('data:');
     }
     return platform_store.fileExists(path);
@@ -84,13 +113,30 @@ class LocalFileStore {
 
   static Future<void> delete(String path) async {
     if (path.trim().isEmpty) return;
-    if (kIsWeb) {
-      if (isVirtualWebPath(path)) {
+    if (isVirtualWebPath(path)) {
+      await _resolveBlobDb().deleteBlob(path);
+      if (kIsWeb) {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.remove(path);
+        if (prefs.containsKey(path)) {
+          await prefs.remove(path);
+        }
       }
       return;
     }
+    if (kIsWeb) {
+      return;
+    }
     await platform_store.deleteFile(path);
+  }
+
+  static Future<void> deleteAll(Iterable<String> paths) async {
+    for (final path in paths) {
+      if (path.trim().isEmpty) continue;
+      try {
+        await delete(path);
+      } catch (_) {
+        // Best-effort cleanup; never fail a completed submission or sync.
+      }
+    }
   }
 }
