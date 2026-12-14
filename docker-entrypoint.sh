@@ -7,9 +7,9 @@ OUTPUT="/etc/nginx/conf.d/default.conf"
 REDMINE_UPSTREAM="${REDMINE_UPSTREAM:-https://redmine.example.com}"
 REDMINE_UPSTREAM="$(printf '%s' "$REDMINE_UPSTREAM" | sed 's:/*$::')"
 
-# Escape regex metacharacters in literal host strings
+# Escape regex metacharacters in literal host strings (only dot is a regex wildcard in hostnames)
 escape_regex() {
-  printf '%s' "$1" | sed 's/[][.*^$()+?{|\\]/\\&/g'
+  printf '%s' "$1" | sed 's/[.]/\\./g'
 }
 
 # 1. Build ALLOWED_REDMINE_HOSTS map rules
