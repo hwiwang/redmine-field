@@ -382,14 +382,19 @@ class ProjectFormSchema {
   final List<RedmineCustomFieldDef> customFields;
   final Set<String> requiredCoreFields;
   final bool isAuthoritative;
+  final List<String> inlineScripts;
 
   const ProjectFormSchema({
     this.customFields = const [],
     this.requiredCoreFields = const {},
     this.isAuthoritative = false,
+    this.inlineScripts = const [],
   });
 
-  bool get isEmpty => customFields.isEmpty && requiredCoreFields.isEmpty;
+  bool get isEmpty =>
+      customFields.isEmpty &&
+      requiredCoreFields.isEmpty &&
+      inlineScripts.isEmpty;
 
   factory ProjectFormSchema.fromJson(Map<String, dynamic> json) {
     return ProjectFormSchema(
@@ -402,6 +407,10 @@ class ProjectFormSchema {
           .where((e) => e.isNotEmpty)
           .toSet(),
       isAuthoritative: (json['is_authoritative'] as bool?) ?? false,
+      inlineScripts: ((json['inline_scripts'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .where((e) => e.trim().isNotEmpty)
+          .toList(),
     );
   }
 
@@ -409,6 +418,7 @@ class ProjectFormSchema {
         'custom_fields': customFields.map((c) => c.toJson()).toList(),
         'required_core_fields': requiredCoreFields.toList()..sort(),
         'is_authoritative': isAuthoritative,
+        if (inlineScripts.isNotEmpty) 'inline_scripts': inlineScripts,
       };
 }
 
@@ -927,6 +937,7 @@ class IssuePermissions {
   final bool isAuthoritative;
   final List<RedmineIdName> allowedStatuses;
   final ProjectFormSchema? editFormSchema;
+  final List<String> inlineScripts;
 
   const IssuePermissions({
     required this.canEdit,
@@ -935,6 +946,7 @@ class IssuePermissions {
     this.isAuthoritative = false,
     this.allowedStatuses = const [],
     this.editFormSchema,
+    this.inlineScripts = const [],
   });
 
   bool get canUpdate => canEdit || canAddNotes;

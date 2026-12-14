@@ -1,4 +1,5 @@
 import '../data/models/redmine_models.dart';
+import '../services/site_script/site_script_extractor.dart';
 
 class RedmineFormSchemaParser {
   static bool isLoginPage(String html) {
@@ -52,6 +53,9 @@ class RedmineFormSchemaParser {
     }
     return null;
   }
+
+  static List<String> extractInlineScripts(String html) =>
+      SiteScriptExtractor.extractInlineScripts(html);
 
   static ProjectFormSchema? parseNewIssueForm(String html) {
     if (html.trim().isEmpty || isLoginPage(html)) return null;
@@ -301,7 +305,8 @@ class RedmineFormSchemaParser {
       }
     }
 
-    if (parsedFields.isEmpty && requiredCoreFields.isEmpty) {
+    final scripts = extractInlineScripts(html);
+    if (parsedFields.isEmpty && requiredCoreFields.isEmpty && scripts.isEmpty) {
       return null;
     }
 
@@ -330,6 +335,7 @@ class RedmineFormSchemaParser {
       customFields: defs,
       requiredCoreFields: requiredCoreFields,
       isAuthoritative: true,
+      inlineScripts: scripts,
     );
   }
 
@@ -447,6 +453,7 @@ class RedmineFormSchemaParser {
       isAuthoritative: true,
       allowedStatuses: allowedStatuses,
       editFormSchema: editFormSchema,
+      inlineScripts: extractInlineScripts(html),
     );
   }
 

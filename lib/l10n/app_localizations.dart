@@ -1407,66 +1407,21 @@ class AppStrings {
         en: 'Scan more ($matched matched, $scanned/$serverTotal scanned)',
       );
 
-  // === Form Rules ===
-  String get formRulesSettingsTitle => _t(
-        zh: '表单联动与自动填充规则',
-        zhHant: '表單連動與自動填入規則',
-        en: 'Form Cascade & Autofill Rules',
+  // === Site Scripts ===
+  String get siteScriptRuleRestrictedTooltip => _t(
+        zh: '规则限制',
+        zhHant: '規則限制',
+        en: 'Rule restricted',
       );
-  String get formRulesSettingsSubtitle => _t(
-        zh: '管理自定义字段级联筛选、只读映射及自动填充规则',
-        zhHant: '管理自訂欄位串聯篩選、唯讀映射及自動填入規則',
-        en: 'Manage custom field cascade filters, lookups and autofill',
+  String get siteScriptBlockedTitle => _t(
+        zh: '站点规则校验未通过',
+        zhHant: '站點規則驗證未通過',
+        en: 'Blocked by Site Rule',
       );
-  String get formRulesScreenTitle => _t(
-        zh: '表单联动规则',
-        zhHant: '表單連動規則',
-        en: 'Form Rules',
-      );
-  String get importRulesFromJson => _t(
-        zh: '从剪贴板导入 JSON',
-        zhHant: '從剪貼簿匯入 JSON',
-        en: 'Import JSON from Clipboard',
-      );
-  String get syncRulesFromUrl => _t(
-        zh: '从 URL 同步规则订阅',
-        zhHant: '從 URL 同步規則訂閱',
-        en: 'Sync Rules from URL',
-      );
-  String get clearAllRules => _t(
-        zh: '清空所有规则',
-        zhHant: '清空所有規則',
-        en: 'Clear All Rules',
-      );
-  String get clearAllRulesConfirm => _t(
-        zh: '确定要删除所有表单联动规则吗？此操作无法撤销。',
-        zhHant: '確定要刪除所有表單連動規則嗎？此操作無法復原。',
-        en: 'Are you sure you want to delete all form rules? This cannot be undone.',
-      );
-  String get noFormRulesFound => _t(
-        zh: '暂无已配置的表单联动规则。可通过右上角导入 JSON 或订阅规则。',
-        zhHant: '暫無已設定的表單連動規則。可透過右上角匯入 JSON 或訂閱規則。',
-        en: 'No form rules configured. Import JSON or subscribe via top-right menu.',
-      );
-  String get rulesImportSuccess => _t(
-        zh: '规则导入成功',
-        zhHant: '規則匯入成功',
-        en: 'Rules imported successfully',
-      );
-  String get rulesSyncSuccess => _t(
-        zh: '规则同步成功',
-        zhHant: '規則同步成功',
-        en: 'Rules synced successfully',
-      );
-  String get rulesClearedSuccess => _t(
-        zh: '已清空所有规则',
-        zhHant: '已清空所有規則',
-        en: 'All rules cleared',
-      );
-  String get ruleAutoDerivedReadonlyHint => _t(
-        zh: '由系统规则自动计算生成（只读）',
-        zhHant: '由系統規則自動計算產生（唯讀）',
-        en: 'Auto-derived by system rule (read-only)',
+  String get siteScriptDraftWarningTitle => _t(
+        zh: '站点规则提示',
+        zhHant: '站點規則提示',
+        en: 'Site Rule Notice',
       );
 }
 

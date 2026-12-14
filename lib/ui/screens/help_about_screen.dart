@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import '../../l10n/app_localizations.dart';
 
-const String kAppVersion = '1.0.0';
-const String kAppBuildNumber = '1';
+const String kAppVersion = '1.0.1';
+const String kAppBuildNumber = '2';
 
 class HelpAboutScreen extends StatelessWidget {
   const HelpAboutScreen({super.key});

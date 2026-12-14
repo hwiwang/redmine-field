@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
-import '../models/form_rule_models.dart';
 import '../models/redmine_models.dart';
+import '../models/site_script_models.dart';
 import '../../utils/redmine_validation_helper.dart';
 
 class AppDatabase {
@@ -20,7 +20,7 @@ class AppDatabase {
     final fullPath = p.join(dbPath, 'redmine_field.db');
     _db = await openDatabase(
       fullPath,
-      version: 3,
+      version: 4,
       onCreate: (db, version) async => createSchema(db),
       onUpgrade: (db, oldVersion, newVersion) async =>
           upgradeSchema(db, oldVersion, newVersion),
@@ -36,8 +36,9 @@ class AppDatabase {
     if (oldVersion < 2) {
       await _createLocalBlobsTable(db);
     }
-    if (oldVersion < 3) {
-      await _createFormRulesTable(db);
+    if (oldVersion < 4) {
+      await db.execute('DROP TABLE IF EXISTS form_rules');
+      await _createSiteScriptsTable(db);
     }
   }
 
@@ -51,15 +52,17 @@ class AppDatabase {
     ''');
   }
 
-  static Future<void> _createFormRulesTable(Database db) async {
+  static Future<void> _createSiteScriptsTable(Database db) async {
     await db.execute('''
-      CREATE TABLE IF NOT EXISTS form_rules (
-        rule_id TEXT PRIMARY KEY,
-        server_pattern TEXT NOT NULL,
-        project_pattern TEXT NOT NULL,
-        name TEXT NOT NULL,
-        rule_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+      CREATE TABLE IF NOT EXISTS site_scripts (
+        server_id TEXT NOT NULL,
+        project_id INTEGER NOT NULL,
+        script_hash TEXT NOT NULL,
+        source TEXT NOT NULL,
+        status TEXT NOT NULL,
+        reason TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (server_id, project_id, script_hash)
       )
     ''');
   }
@@ -127,6 +130,7 @@ class AppDatabase {
     ''');
 
     await _createLocalBlobsTable(db);
+    await _createSiteScriptsTable(db);
   }
 
   // === Servers ===
@@ -170,6 +174,7 @@ class AppDatabase {
   Future<void> deleteServer(String id) async {
     final db = await database;
     await db.delete('servers', where: 'id = ?', whereArgs: [id]);
+    await clearSiteScriptsForServer(id);
     final remaining = await listServers();
     if (remaining.isNotEmpty && !remaining.any((s) => s.isDefault)) {
       await setDefaultServer(remaining.first.id);
@@ -461,66 +466,50 @@ class AppDatabase {
     );
   }
 
-  // === Dynamic Form Rules ===
+  // === Auto-Extracted Site Scripts ===
 
-  Future<void> saveFormRuleSet(ProjectFormRuleSet ruleSet) async {
+  Future<void> replaceSiteScripts(
+    String serverId,
+    int projectId,
+    List<SiteScript> scripts,
+  ) async {
     final db = await database;
-    await db.insert(
-      'form_rules',
-      {
-        'rule_id': ruleSet.id,
-        'server_pattern': ruleSet.serverUrlPattern ?? '',
-        'project_pattern': ruleSet.projectIdentifier ?? '',
-        'name': ruleSet.name,
-        'rule_json': jsonEncode(ruleSet.toJson()),
-        'updated_at': ruleSet.updatedAt,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
+    await db.transaction((txn) async {
+      await txn.delete(
+        'site_scripts',
+        where: 'server_id = ? AND project_id = ?',
+        whereArgs: [serverId, projectId],
+      );
+      for (final script in scripts) {
+        await txn.insert(
+          'site_scripts',
+          script.toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<List<SiteScript>> loadSiteScripts(
+    String serverId,
+    int projectId,
+  ) async {
+    final db = await database;
+    final rows = await db.query(
+      'site_scripts',
+      where: 'server_id = ? AND project_id = ?',
+      whereArgs: [serverId, projectId],
+      orderBy: 'updated_at ASC, script_hash ASC',
     );
+    return rows.map(SiteScript.fromDbMap).toList();
   }
 
-  Future<void> saveAllFormRuleSets(List<ProjectFormRuleSet> ruleSets) async {
-    for (final r in ruleSets) {
-      await saveFormRuleSet(r);
-    }
-  }
-
-  Future<List<ProjectFormRuleSet>> listAllFormRuleSets() async {
+  Future<void> clearSiteScriptsForServer(String serverId) async {
     final db = await database;
-    final rows = await db.query('form_rules', orderBy: 'updated_at DESC');
-    final results = <ProjectFormRuleSet>[];
-    for (final row in rows) {
-      try {
-        final jsonStr = row['rule_json'] as String?;
-        if (jsonStr != null && jsonStr.isNotEmpty) {
-          final map = jsonDecode(jsonStr) as Map<String, dynamic>;
-          results.add(ProjectFormRuleSet.fromJson(map));
-        }
-      } catch (_) {}
-    }
-    return results;
-  }
-
-  Future<List<ProjectFormRuleSet>> loadMatchingRuleSets({
-    required String serverBaseUrl,
-    String? projectIdentifier,
-  }) async {
-    final all = await listAllFormRuleSets();
-    return all
-        .where((r) => r.matchesServerAndProject(
-              serverBaseUrl: serverBaseUrl,
-              currentProjectIdentifier: projectIdentifier,
-            ))
-        .toList();
-  }
-
-  Future<void> deleteFormRuleSet(String ruleId) async {
-    final db = await database;
-    await db.delete('form_rules', where: 'rule_id = ?', whereArgs: [ruleId]);
-  }
-
-  Future<void> clearAllFormRules() async {
-    final db = await database;
-    await db.delete('form_rules');
+    await db.delete(
+      'site_scripts',
+      where: 'server_id = ?',
+      whereArgs: [serverId],
+    );
   }
 }

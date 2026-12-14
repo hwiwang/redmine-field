@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -5,15 +6,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import '../../data/api/redmine_api_client.dart';
 import '../../data/models/redmine_models.dart';
+import '../../data/models/site_script_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/app_providers.dart';
-import '../../services/form_rule_engine.dart';
 import '../../services/local_file_store.dart';
 import '../../services/photo_processor.dart';
+import '../../services/site_script/site_script_engine.dart';
+import '../../services/site_script/virtual_form.dart';
 import '../../utils/redmine_validation_helper.dart';
 import '../widgets/authenticated_image.dart';
 import '../widgets/local_photo_image.dart';
 import '../widgets/searchable_picker_sheet.dart';
+import '../widgets/site_rule_indicator.dart';
+import '../widgets/site_script_debug_sheet.dart';
 import '../widgets/voice_text_field.dart';
 import 'photo_annotate_screen.dart';
 
@@ -62,6 +67,8 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
   String _submitProgress = '';
   LearnedRequiredFields _learnedRequired = const LearnedRequiredFields();
   ProjectFormSchema? _formSchema;
+  List<SiteScript> _siteScripts = const [];
+  SiteScriptEngine? _scriptEngine;
   int _schemaLoadEpoch = 0;
   int _formRevision = 0;
 
@@ -106,11 +113,53 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
     _targetPhotoCfId = asFoundCf?.id ?? closedCf?.id;
 
     if (_projectId > 0) {
+      _initSiteScriptsFromPermissionsOrDb();
       _loadLearnedRequiredForCurrentTracker();
       if (_formSchema == null || !_formSchema!.isAuthoritative) {
         _loadFormSchemaForCurrentScope();
       }
       _loadAssigneesForProject(_projectId);
+    }
+  }
+
+  Future<void> _initSiteScriptsFromPermissionsOrDb() async {
+    final server = ref.read(activeServerProvider);
+    final serverId = server?.id ?? '';
+    final permScripts = (widget.permissions?.inlineScripts.isNotEmpty ?? false)
+        ? widget.permissions!.inlineScripts
+        : (widget.permissions?.editFormSchema?.inlineScripts ?? const <String>[]);
+    debugPrint(
+      '[SiteScript] EditIssue #${widget.issue.id} (project=$_projectId): '
+      'issuePageScripts=${permScripts.length}',
+    );
+    if (permScripts.isNotEmpty) {
+      final analyzed = SiteScriptEngine.analyzeScripts(
+        serverId: serverId,
+        projectId: _projectId,
+        rawSources: permScripts,
+      );
+      if (mounted) {
+        setState(() {
+          _siteScripts = analyzed;
+          _rebuildScriptEngineInState();
+        });
+      }
+      return;
+    }
+
+    if (server != null) {
+      final cached =
+          await ref.read(appDatabaseProvider).loadSiteScripts(server.id, _projectId);
+      debugPrint(
+        '[SiteScript] EditIssue #${widget.issue.id} (project=$_projectId): '
+        'fallbackCachedScripts=${cached.length}',
+      );
+      if (mounted && cached.isNotEmpty) {
+        setState(() {
+          _siteScripts = cached;
+          _rebuildScriptEngineInState();
+        });
+      }
     }
   }
 
@@ -259,11 +308,27 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
     if (server != null) {
       final cached =
           await db.loadProjectFormSchema(server.id, _projectId, _trackerId);
+      final cachedScripts = await db.loadSiteScripts(server.id, _projectId);
       if (!mounted || epoch != _schemaLoadEpoch) return;
-      if (cached != null && !cached.isEmpty) {
+      final initialScripts = cachedScripts.isNotEmpty
+          ? cachedScripts
+          : ((cached != null && cached.inlineScripts.isNotEmpty)
+              ? SiteScriptEngine.analyzeScripts(
+                  serverId: server.id,
+                  projectId: _projectId,
+                  rawSources: cached.inlineScripts,
+                )
+              : const <SiteScript>[]);
+      if ((cached != null && !cached.isEmpty) || initialScripts.isNotEmpty) {
         setState(() {
-          _formSchema = cached;
-          _syncTargetPhotoCf();
+          if (cached != null && !cached.isEmpty) {
+            _formSchema = cached;
+            _syncTargetPhotoCf();
+          }
+          if (_siteScripts.isEmpty && initialScripts.isNotEmpty) {
+            _siteScripts = initialScripts;
+          }
+          _rebuildScriptEngineInState();
         });
       }
     }
@@ -283,6 +348,15 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
         final keepExisting =
             (_formSchema?.isAuthoritative ?? false) && !fresh.isAuthoritative;
         if (!keepExisting) {
+          List<SiteScript>? analyzedScripts;
+          if (fresh.isAuthoritative && fresh.inlineScripts.isNotEmpty && server != null) {
+            analyzedScripts = SiteScriptEngine.analyzeScripts(
+              serverId: server.id,
+              projectId: _projectId,
+              rawSources: fresh.inlineScripts,
+            );
+            await db.replaceSiteScripts(server.id, _projectId, analyzedScripts);
+          }
           if (server != null) {
             await db.saveProjectFormSchema(
                 server.id, _projectId, _trackerId, fresh);
@@ -291,6 +365,10 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
           setState(() {
             _formSchema = fresh;
             _syncTargetPhotoCf();
+            if (analyzedScripts != null && analyzedScripts.isNotEmpty) {
+              _siteScripts = analyzedScripts;
+            }
+            _rebuildScriptEngineInState();
           });
         }
       }
@@ -612,9 +690,152 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
     return true;
   }
 
+  Map<String, String> _currentFormValuesMap() {
+    final map = <String, String>{
+      '#issue_tracker_id': '${_trackerId ?? ''}',
+      '#issue_priority_id': '${_priorityId ?? ''}',
+      '#issue_status_id': '${_statusId ?? ''}',
+      '#issue_assigned_to_id': '${_assignedToId ?? ''}',
+      '#issue_subject': _subjectCtrl.text,
+      '#issue_description': _descCtrl.text,
+      '#issue_start_date': _startDate != null
+          ? DateFormat('yyyy-MM-dd').format(_startDate!)
+          : '',
+      '#issue_due_date':
+          _dueDate != null ? DateFormat('yyyy-MM-dd').format(_dueDate!) : '',
+    };
+    for (final cf in _scopedCustomFields()) {
+      if (cf.isAttachment) continue;
+      map['#issue_custom_field_values_${cf.id}'] =
+          (_textCfCtrls[cf.id]?.text ?? _cfValues[cf.id] ?? '').trim();
+    }
+    return map;
+  }
+
+  VirtualForm _buildVirtualFormSnapshot() {
+    final priorities = _availablePriorities();
+    final statuses = _availableStatuses();
+    final fields = <String, VirtualField>{
+      '#issue_tracker_id': VirtualField(
+        selector: '#issue_tracker_id',
+        value: '${_trackerId ?? ''}',
+      ),
+      '#issue_priority_id': VirtualField(
+        selector: '#issue_priority_id',
+        value: '${_priorityId ?? ''}',
+        options: priorities
+            .map((p) => VirtualOption(value: '${p.id}', label: p.name))
+            .toList(),
+      ),
+      '#issue_status_id': VirtualField(
+        selector: '#issue_status_id',
+        value: '${_statusId ?? ''}',
+        options: statuses
+            .map((st) => VirtualOption(value: '${st.id}', label: st.name))
+            .toList(),
+      ),
+      '#issue_assigned_to_id': VirtualField(
+        selector: '#issue_assigned_to_id',
+        value: '${_assignedToId ?? ''}',
+      ),
+      '#issue_subject': VirtualField(
+        selector: '#issue_subject',
+        value: _subjectCtrl.text,
+      ),
+      '#issue_description': VirtualField(
+        selector: '#issue_description',
+        value: _descCtrl.text,
+      ),
+      '#issue_start_date': VirtualField(
+        selector: '#issue_start_date',
+        value: _startDate != null
+            ? DateFormat('yyyy-MM-dd').format(_startDate!)
+            : '',
+      ),
+      '#issue_due_date': VirtualField(
+        selector: '#issue_due_date',
+        value: _dueDate != null
+            ? DateFormat('yyyy-MM-dd').format(_dueDate!)
+            : '',
+      ),
+    };
+
+    for (final cf in _scopedCustomFields()) {
+      if (cf.isAttachment) continue;
+      final sel = '#issue_custom_field_values_${cf.id}';
+      final opts = cf.isList
+          ? <VirtualOption>[
+              VirtualOption(value: '', label: ''),
+              for (final pv in cf.possibleValues)
+                VirtualOption(value: pv.value, label: pv.label),
+            ]
+          : <VirtualOption>[];
+      fields[sel] = VirtualField(
+        selector: sel,
+        value: _textCfCtrls[cf.id]?.text ?? _cfValues[cf.id] ?? '',
+        options: opts,
+      );
+    }
+
+    return VirtualForm(isNewIssue: false, fields: fields);
+  }
+
+  void _rebuildScriptEngineInState() {
+    if (_siteScripts.isEmpty) {
+      _scriptEngine = null;
+      return;
+    }
+
+    final engine = SiteScriptEngine.forForm(
+      scripts: _siteScripts,
+      form: _buildVirtualFormSnapshot(),
+    );
+    _scriptEngine = engine;
+    final eff = engine.effects;
+    final priorities = _availablePriorities();
+    final visiblePriorities = eff.filterPriorities(priorities);
+    if (_priorityId != null &&
+        visiblePriorities.isNotEmpty &&
+        !visiblePriorities.any((p) => p.id == _priorityId)) {
+      _priorityId = null;
+    }
+
+    for (final entry in eff.derivedCustomFieldValues.entries) {
+      final cur = _cfValues[entry.key] ?? _textCfCtrls[entry.key]?.text ?? '';
+      if ((entry.value.isNotEmpty || cur.isNotEmpty) && cur != entry.value) {
+        _cfValues[entry.key] = entry.value;
+        _textCfCtrls.putIfAbsent(entry.key, () => TextEditingController()).text =
+            entry.value;
+        _formRevision++;
+      }
+    }
+  }
+
   Future<void> _submit() async {
     final s = AppStrings.of(context);
     if (!_validateForm(s)) return;
+
+    final scriptResult = _scriptEngine?.validateSubmit(_currentFormValuesMap());
+    if (scriptResult != null && scriptResult.blocked && mounted) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(s.siteScriptBlockedTitle),
+          content: Text(
+            scriptResult.messages.isNotEmpty
+                ? scriptResult.messages.join('\n\n')
+                : s.validationFailedDialogTitle,
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(s.backToEdit),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
 
     final client = ref.read(apiClientProvider);
     final server = ref.read(activeServerProvider);
@@ -756,42 +977,31 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
     final nonAttCfs = scopedCfs.where((c) => !c.isAttachment).toList();
     final attCfs = scopedCfs.where((c) => c.isAttachment).toList();
 
-    final server = ref.watch(activeServerProvider);
-    final allRuleSets = ref.watch(formRulesProvider);
-    final currentProject = widget.metadata.projects
-        .cast<RedmineProject?>()
-        .firstWhere((p) => p?.id == _projectId, orElse: () => null);
-    final matchingRules = allRuleSets
-        .where((r) => r.matchesServerAndProject(
-              serverBaseUrl: server?.baseUrl ?? '',
-              currentProjectIdentifier:
-                  currentProject?.identifier ?? widget.issue.project.name,
-            ))
-        .toList();
-    final ruleEngine = FormRuleEngine(
-      ruleSets: matchingRules,
-      customFields: scopedCfs,
-    );
-
-    // Initial derived value population
-    final initialDerived = ruleEngine.evaluateAutofill(currentValues: _cfValues);
-    for (final entry in initialDerived.entries) {
-      if ((_cfValues[entry.key] ?? '').isEmpty) {
-        _cfValues[entry.key] = entry.value;
-        _controllerForCf(scopedCfs.firstWhere(
-          (c) => c.id == entry.key,
-          orElse: () => RedmineCustomFieldDef(
-            id: entry.key,
-            name: '',
-            fieldFormat: 'string',
-          ),
-        )).text = entry.value;
-      }
-    }
+    final effects = _scriptEngine?.effects;
+    final visiblePriorities = effects != null
+        ? effects.filterPriorities(priorities)
+        : priorities;
+    final effectivePriorityId = (_priorityId != null &&
+            visiblePriorities.any((p) => p.id == _priorityId))
+        ? _priorityId
+        : null;
+    final priorityControlled =
+        effects?.isFieldControlled('#issue_priority_id') ?? false;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(s.editIssueTitle(widget.issue.id)),
+        actions: [
+          if (kDebugMode)
+            SiteScriptDebugActionButton(
+              serverId: ref.watch(activeServerProvider)?.id ?? '',
+              projectId: _projectId,
+              trackerId: _trackerId,
+              isNewIssue: false,
+              scripts: _siteScripts,
+              effects: effects,
+            ),
+        ],
       ),
       body: Form(
         key: _formKey,
@@ -886,6 +1096,8 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
                                       : null;
                                 }
                                 _formSchema = null;
+                                _siteScripts = const [];
+                                _scriptEngine = null;
                                 _formRevision++;
                               });
                               _loadLearnedRequiredForCurrentTracker();
@@ -963,29 +1175,38 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
                                       _trackerId = v;
                                       _formSchema = null;
                                       _formRevision++;
+                                      _rebuildScriptEngineInState();
                                     });
                                     _loadLearnedRequiredForCurrentTracker();
                                     _loadFormSchemaForCurrentScope();
                                   },
                           ),
                         ),
-                      if (trackers.isNotEmpty && priorities.isNotEmpty)
+                      if (trackers.isNotEmpty && visiblePriorities.isNotEmpty)
                         const SizedBox(width: 10),
-                      if (priorities.isNotEmpty)
+                      if (visiblePriorities.isNotEmpty)
                         Expanded(
                           child: DropdownButtonFormField<int>(
-                            key: ValueKey('edit_priority_$_priorityId'),
+                            key: ValueKey(
+                              'edit_priority_${_projectId}_${_trackerId}_${effectivePriorityId}_${visiblePriorities.map((e) => e.id).join("_")}',
+                            ),
                             isExpanded: true,
-                            initialValue:
-                                priorities.any((p) => p.id == _priorityId)
-                                    ? _priorityId
-                                    : priorities.first.id,
+                            initialValue: effectivePriorityId,
                             decoration: InputDecoration(
                               labelText: s.priorityFieldLabel,
                               border: const OutlineInputBorder(),
                               isDense: true,
+                              suffixIcon: priorityControlled
+                                  ? const SiteRuleIndicatorIcon()
+                                  : null,
+                              suffixIconConstraints: priorityControlled
+                                  ? const BoxConstraints(
+                                      minWidth: 28,
+                                      minHeight: 28,
+                                    )
+                                  : null,
                             ),
-                            items: priorities
+                            items: visiblePriorities
                                 .map(
                                   (p) => DropdownMenuItem<int>(
                                     value: p.id,
@@ -999,7 +1220,13 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
                                 .toList(),
                             onChanged: _submitting
                                 ? null
-                                : (v) => setState(() => _priorityId = v),
+                                : (v) {
+                                    setState(() => _priorityId = v);
+                                    _scriptEngine?.onFieldChanged(
+                                      '#issue_priority_id',
+                                      '${v ?? ''}',
+                                    );
+                                  },
                           ),
                         ),
                     ],
@@ -1007,7 +1234,7 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
                   if (nonAttCfs.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     for (final cf in nonAttCfs) ...[
-                      _buildDynamicCustomField(cf, s, ruleEngine),
+                      _buildDynamicCustomField(cf, s, effects),
                       const SizedBox(height: 10),
                     ],
                   ],
@@ -1395,11 +1622,7 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
     );
   }
 
-  void _onCustomFieldChanged(
-    int cfId,
-    String newValue,
-    FormRuleEngine ruleEngine,
-  ) {
+  void _onCustomFieldChanged(int cfId, String newValue) {
     final oldVal = _cfValues[cfId] ?? '';
     if (oldVal == newValue) return;
 
@@ -1407,23 +1630,22 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
       _cfValues[cfId] = newValue;
       _textCfCtrls[cfId]?.text = newValue;
 
-      // 1. Invalidate dependent cascade fields if parent changed
-      final resets = ruleEngine.checkDependentFieldInvalidations(
-        changedFieldId: cfId,
-        newParentValue: newValue,
-        currentValues: _cfValues,
-      );
-      for (final entry in resets.entries) {
-        _cfValues[entry.key] = entry.value;
-        _textCfCtrls[entry.key]?.text = entry.value;
-      }
-
-      // 2. Evaluate lookup autofill
-      final derived = ruleEngine.evaluateAutofill(currentValues: _cfValues);
-      for (final entry in derived.entries) {
-        _cfValues[entry.key] = entry.value;
-        _textCfCtrls.putIfAbsent(entry.key, () => TextEditingController()).text =
-            entry.value;
+      if (_scriptEngine != null) {
+        _scriptEngine!.onFieldChanged(
+          '#issue_custom_field_values_$cfId',
+          newValue,
+        );
+        final derived = _scriptEngine!.effects.derivedCustomFieldValues;
+        for (final entry in derived.entries) {
+          final cur = _cfValues[entry.key] ?? _textCfCtrls[entry.key]?.text ?? '';
+          if (cur != entry.value) {
+            _cfValues[entry.key] = entry.value;
+            _textCfCtrls
+                .putIfAbsent(entry.key, () => TextEditingController())
+                .text = entry.value;
+            _formRevision++;
+          }
+        }
       }
     });
   }
@@ -1431,17 +1653,18 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
   Widget _buildDynamicCustomField(
     RedmineCustomFieldDef cf,
     AppStrings s,
-    FormRuleEngine ruleEngine,
+    SiteScriptEffects? effects,
   ) {
     final isRequired = _isCustomFieldRequired(cf);
     final label = '${cf.name}${isRequired ? ' *' : ''}';
     final currentVal = _cfValues[cf.id] ?? '';
+    final selector = '#issue_custom_field_values_${cf.id}';
+    final isControlled = effects?.isFieldControlled(selector) ?? false;
 
     if (cf.isList && cf.possibleValues.isNotEmpty) {
-      final filteredOptions = ruleEngine.filterOptions(
-        targetField: cf,
-        currentValues: _cfValues,
-      );
+      final filteredOptions = effects != null
+          ? effects.filterCustomFieldOptions(cf.id, cf.possibleValues)
+          : cf.possibleValues;
       final optionLabels = <String, String>{
         for (final pv in filteredOptions) pv.value: pv.label,
       };
@@ -1470,7 +1693,7 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
                     optionLabels: optionLabels,
                   );
                   if (picked != null && mounted) {
-                    _onCustomFieldChanged(cf.id, picked, ruleEngine);
+                    _onCustomFieldChanged(cf.id, picked);
                     field.didChange(picked);
                   }
                 },
@@ -1481,7 +1704,15 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
               border: const OutlineInputBorder(),
               isDense: true,
               errorText: field.errorText,
-              suffixIcon: const Icon(Icons.arrow_drop_down),
+              suffixIcon: isControlled
+                  ? const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SiteRuleIndicatorIcon(),
+                        Icon(Icons.arrow_drop_down),
+                      ],
+                    )
+                  : const Icon(Icons.arrow_drop_down),
             ),
             child: Text(
               matchedLabel.isEmpty ? s.pleaseSelectField(cf.name) : matchedLabel,
@@ -1508,7 +1739,7 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
             ? null
             : (v) {
                 final strVal = v ? '1' : '0';
-                _onCustomFieldChanged(cf.id, strVal, ruleEngine);
+                _onCustomFieldChanged(cf.id, strVal);
               },
       );
     }
@@ -1527,7 +1758,7 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
                     current: DateTime.tryParse(currentVal),
                     onPicked: (d) {
                       final fmt = DateFormat('yyyy-MM-dd').format(d);
-                      _onCustomFieldChanged(cf.id, fmt, ruleEngine);
+                      _onCustomFieldChanged(cf.id, fmt);
                       field.didChange(fmt);
                     },
                   ),
@@ -1543,7 +1774,7 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
                       onPressed: _submitting
                           ? null
                           : () {
-                              _onCustomFieldChanged(cf.id, '', ruleEngine);
+                              _onCustomFieldChanged(cf.id, '');
                               field.didChange('');
                             },
                     )
@@ -1562,7 +1793,8 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
       );
     }
 
-    final isReadonly = ruleEngine.isFieldReadonly(cf);
+    final isReadonly =
+        effects?.readonlyCustomFieldIds.contains(cf.id) ?? false;
     final ctrl = _controllerForCf(cf);
     if (ctrl.text != currentVal) {
       ctrl.text = currentVal;
@@ -1575,15 +1807,23 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
         maxLines: cf.fieldFormat == 'text' ? 3 : 1,
         decoration: InputDecoration(
           labelText: label,
-          helperText: s.ruleAutoDerivedReadonlyHint,
           border: const OutlineInputBorder(),
           isDense: true,
           filled: true,
           fillColor: const Color(0xFFF1F5F9),
-          suffixIcon: const Icon(
-            Icons.lock_outline,
-            size: 18,
-            color: Color(0xFF94A3B8),
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isControlled) const SiteRuleIndicatorIcon(),
+              const Padding(
+                padding: EdgeInsets.only(right: 10, left: 2),
+                child: Icon(
+                  Icons.lock_outline,
+                  size: 18,
+                  color: Color(0xFF94A3B8),
+                ),
+              ),
+            ],
           ),
         ),
         validator: isRequired
@@ -1604,8 +1844,9 @@ class _EditIssueScreenState extends ConsumerState<EditIssueScreen> {
         labelText: label,
         border: const OutlineInputBorder(),
         isDense: true,
+        suffixIcon: isControlled ? const SiteRuleIndicatorIcon() : null,
       ),
-      onChanged: (v) => _onCustomFieldChanged(cf.id, v, ruleEngine),
+      onChanged: (v) => _onCustomFieldChanged(cf.id, v),
       validator: isRequired
           ? (v) =>
               (v == null || v.trim().isEmpty) ? s.pleaseEnterField(cf.name) : null

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,8 +8,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redmine_field/data/api/redmine_api_client.dart';
 import 'package:redmine_field/data/local/app_database.dart';
-import 'package:redmine_field/data/models/form_rule_models.dart';
 import 'package:redmine_field/data/models/redmine_models.dart';
+import 'package:redmine_field/data/models/site_script_models.dart';
+import 'package:redmine_field/services/site_script/site_script_engine.dart';
 import 'package:redmine_field/l10n/app_localizations.dart';
 import 'package:redmine_field/main.dart';
 import 'package:redmine_field/providers/app_providers.dart';
@@ -70,19 +72,23 @@ class _InMemoryAppDatabase extends AppDatabase {
   @override
   Future<void> updateServerLastProject(String serverId, int? projectId) async {}
 
+  final Map<String, Map<String, dynamic>> _fieldDefaults = {};
+
   @override
   Future<void> saveFieldDefaults(
     String serverId,
     int projectId,
     Map<String, dynamic> defaults,
-  ) async {}
+  ) async {
+    _fieldDefaults['$serverId::$projectId'] = Map<String, dynamic>.from(defaults);
+  }
 
   @override
   Future<Map<String, dynamic>> loadFieldDefaults(
     String serverId,
     int projectId,
   ) async =>
-      const {};
+      Map<String, dynamic>.from(_fieldDefaults['$serverId::$projectId'] ?? const {});
 
   @override
   Future<LearnedRequiredFields> loadLearnedRequiredFields(
@@ -186,45 +192,27 @@ class _InMemoryAppDatabase extends AppDatabase {
     _blobs.remove(blobKey);
   }
 
-  final Map<String, ProjectFormRuleSet> _rules = {};
+  final Map<String, List<SiteScript>> _siteScripts = {};
 
   @override
-  Future<void> saveFormRuleSet(ProjectFormRuleSet ruleSet) async {
-    _rules[ruleSet.id] = ruleSet;
+  Future<void> replaceSiteScripts(
+    String serverId,
+    int projectId,
+    List<SiteScript> scripts,
+  ) async {
+    _siteScripts['$serverId::$projectId'] = List<SiteScript>.of(scripts);
   }
 
   @override
-  Future<void> saveAllFormRuleSets(List<ProjectFormRuleSet> ruleSets) async {
-    for (final r in ruleSets) {
-      _rules[r.id] = r;
-    }
-  }
+  Future<List<SiteScript>> loadSiteScripts(
+    String serverId,
+    int projectId,
+  ) async =>
+      List<SiteScript>.of(_siteScripts['$serverId::$projectId'] ?? const []);
 
   @override
-  Future<List<ProjectFormRuleSet>> listAllFormRuleSets() async =>
-      _rules.values.toList();
-
-  @override
-  Future<List<ProjectFormRuleSet>> loadMatchingRuleSets({
-    required String serverBaseUrl,
-    String? projectIdentifier,
-  }) async {
-    return _rules.values
-        .where((r) => r.matchesServerAndProject(
-              serverBaseUrl: serverBaseUrl,
-              currentProjectIdentifier: projectIdentifier,
-            ))
-        .toList();
-  }
-
-  @override
-  Future<void> deleteFormRuleSet(String ruleId) async {
-    _rules.remove(ruleId);
-  }
-
-  @override
-  Future<void> clearAllFormRules() async {
-    _rules.clear();
+  Future<void> clearSiteScriptsForServer(String serverId) async {
+    _siteScripts.removeWhere((k, _) => k.startsWith('$serverId::'));
   }
 }
 
@@ -452,7 +440,7 @@ void main() {
     );
     expect(find.text('开发者信息'), findsOneWidget);
     expect(find.text('wanghui@ctci.com'), findsOneWidget);
-    expect(find.text('v1.0.0 (Build 1)'), findsOneWidget);
+    expect(find.text('v1.0.1 (Build 2)'), findsOneWidget);
     expect(find.text('隐私与数据安全声明'), findsOneWidget);
     expect(find.text('查看开源软件许可'), findsOneWidget);
   });
@@ -540,6 +528,8 @@ void main() {
 
     expect(find.text('转写接口协议'), findsOneWidget);
     expect(find.text('OpenAI Whisper 兼容 (OpenAI/硅基流动)'), findsOneWidget);
+    expect(find.text('表单联动规则'), findsNothing);
+    expect(find.text('表单联动与自动填充规则'), findsNothing);
   });
 
   testWidgets(
@@ -2143,5 +2133,266 @@ void main() {
       saved.firstWhere((s) => s.baseUrl.contains('pmma')).isDefault,
       isTrue,
     );
+  });
+
+  testWidgets(
+      'CreateIssueScreen executes cached site scripts for priority filter, default, indicator, and submit block at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    const pigocServer = ServerConnection(
+      id: 'srv-pigoc',
+      name: 'Pigoc',
+      baseUrl: 'https://redmine.pigoc.uk',
+      apiKey: 'k1',
+      isDefault: true,
+    );
+    await db.upsertServer(pigocServer);
+
+    final script1 = File('test/fixtures/site_scripts/priority_by_tracker.js')
+        .readAsStringSync();
+    final script2 =
+        File('test/fixtures/site_scripts/default_priority_new_issue.js')
+            .readAsStringSync();
+    final script3 =
+        File('test/fixtures/site_scripts/general_topic_validation.js')
+            .readAsStringSync();
+    final analyzed = SiteScriptEngine.analyzeScripts(
+      serverId: 'srv-pigoc',
+      projectId: 1,
+      rawSources: [script1, script2, script3],
+    );
+    await db.replaceSiteScripts('srv-pigoc', 1, analyzed);
+
+    await db.saveFieldDefaults('srv-pigoc', 1, {
+      'tracker_id': 10,
+      'priority_id': 3,
+      'custom_fields': <String, String>{},
+    });
+
+    const meta = RedmineMetadata(
+      projects: [
+        RedmineProject(
+          id: 1,
+          name: 'Demo Project',
+          identifier: 'demo',
+          trackers: [
+            RedmineIdName(id: 4, name: 'MC'),
+            RedmineIdName(id: 10, name: 'Punch after FWD'),
+          ],
+        ),
+      ],
+      trackers: [
+        RedmineTracker(id: 4, name: 'MC'),
+        RedmineTracker(id: 10, name: 'Punch after FWD'),
+      ],
+      statuses: [RedmineStatus(id: 1, name: 'New')],
+      priorities: [
+        RedminePriority(id: 1, name: 'Low'),
+        RedminePriority(id: 3, name: 'High'),
+        RedminePriority(id: 4, name: 'Urgent'),
+        RedminePriority(id: 10, name: 'Punch A'),
+        RedminePriority(id: 11, name: 'Punch B'),
+        RedminePriority(id: 12, name: 'Punch C'),
+        RedminePriority(id: 16, name: 'Critical'),
+      ],
+      hasAuthoritativeCustomFields: true,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          activeServerProvider.overrideWithValue(pigocServer),
+          apiClientProvider.overrideWithValue(null),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: AppStrings.localizationsDelegates,
+          supportedLocales: kSupportedAppLocales,
+          home: CreateIssueScreen(metadata: meta, initialProjectId: 1),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(Scrollable), findsWidgets);
+
+    // Debug button should appear in AppBar in test/debug mode and inspect scripts
+    final debugBtn = find.byIcon(Icons.bug_report_outlined);
+    expect(debugBtn, findsOneWidget);
+    await tester.tap(debugBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('站点脚本调试 (Debug)'), findsOneWidget);
+    expect(find.text('已启用 3'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+
+    // Enter subject containing "通项" while Step 2 is visible at the top
+    await tester.enterText(find.byType(TextFormField).first, '通项整改');
+    await tester.pumpAndSettle();
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Punch after FWD'),
+      200,
+      scrollable: mainScrollable,
+    );
+
+    // Tracker 10 default priority should be overridden to 12 (Punch C)
+    expect(find.text('Punch C'), findsOneWidget);
+    // Rule indicator uses lowercase 'i' icon (never magic wand) and opens lightweight tooltip
+    expect(find.byIcon(Icons.auto_fix_high_outlined), findsNothing);
+    final indicatorFinder = find.byIcon(Icons.info_outline);
+    expect(indicatorFinder, findsOneWidget);
+
+    await tester.tap(indicatorFinder);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('规则限制'), findsOneWidget);
+    expect(find.textContaining('站点规则说明'), findsNothing);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+
+    // Verify hidden priorities (10, 11, 16) are filtered out under Tracker 10
+    await tester.tap(find.text('Punch C'));
+    await tester.pumpAndSettle();
+    expect(find.text('Punch A'), findsNothing);
+    expect(find.text('Critical'), findsNothing);
+    await tester.tap(find.text('Punch C').last);
+    await tester.pumpAndSettle();
+
+    // Switch Tracker to 4 (MC), where Punch A (10) is NOT hidden
+    await tester.tap(find.text('Punch after FWD'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MC').last);
+    await tester.pumpAndSettle();
+
+    // Pick Punch A (10)
+    await tester.tap(find.text('Punch C'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Punch A').last);
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('提交到 Redmine'),
+      200,
+      scrollable: mainScrollable,
+    );
+    await tester.tap(find.text('提交到 Redmine'));
+    await tester.pumpAndSettle();
+
+    // Blocked by Image 3/4 script with exact alert text
+    expect(find.text('站点规则校验未通过'), findsOneWidget);
+    expect(find.text('General Topic please choice Punch C'), findsOneWidget);
+  });
+
+  testWidgets(
+      'CreateIssueScreen PMMA readonly field shows lock and i icon without redundant helperText',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    const pmmaServer = ServerConnection(
+      id: 'srv-pmma',
+      name: 'PMMA',
+      baseUrl: 'https://redmine.ctci.com/pmma',
+      apiKey: 'k1',
+      isDefault: true,
+    );
+    await db.upsertServer(pmmaServer);
+
+    final pmmaSrc =
+        File('test/fixtures/site_scripts/pmma_unit_subsystem.js').readAsStringSync();
+    await db.replaceSiteScripts(
+      'srv-pmma',
+      1,
+      SiteScriptEngine.analyzeScripts(
+        serverId: 'srv-pmma',
+        projectId: 1,
+        rawSources: [pmmaSrc],
+      ),
+    );
+
+    const meta = RedmineMetadata(
+      projects: [
+        RedmineProject(
+          id: 1,
+          name: 'Internal Test',
+          identifier: 'internal-test',
+          issueCustomFieldIds: [8, 9, 11],
+        ),
+      ],
+      trackers: [RedmineTracker(id: 1, name: 'Finding')],
+      statuses: [RedmineStatus(id: 1, name: 'New')],
+      priorities: [RedminePriority(id: 3, name: 'C', isDefault: true)],
+      customFields: [
+        RedmineCustomFieldDef(
+          id: 8,
+          name: 'Unit',
+          fieldFormat: 'list',
+          possibleValues: [
+            RedmineCustomFieldPossibleValue(value: '500', label: '500'),
+          ],
+        ),
+        RedmineCustomFieldDef(
+          id: 9,
+          name: 'Sub Sys No.',
+          fieldFormat: 'list',
+          possibleValues: [
+            RedmineCustomFieldPossibleValue(
+              value: '500-U-01-01',
+              label: '500-U-01-01',
+            ),
+            RedmineCustomFieldPossibleValue(
+              value: '1200-U-01-01',
+              label: '1200-U-01-01',
+            ),
+          ],
+        ),
+        RedmineCustomFieldDef(
+          id: 11,
+          name: 'Sub System Description',
+          fieldFormat: 'string',
+        ),
+      ],
+      hasAuthoritativeCustomFields: true,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          activeServerProvider.overrideWithValue(pmmaServer),
+          apiClientProvider.overrideWithValue(null),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: AppStrings.localizationsDelegates,
+          supportedLocales: kSupportedAppLocales,
+          home: CreateIssueScreen(metadata: meta, initialProjectId: 1),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Sub System Description'),
+      200,
+      scrollable: mainScrollable,
+    );
+
+    expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+    expect(find.byIcon(Icons.info_outline), findsNWidgets(2));
+    expect(find.text('由站点脚本自动填充（只读）'), findsNothing);
   });
 }
