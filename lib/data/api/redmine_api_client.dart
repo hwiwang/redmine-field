@@ -858,7 +858,10 @@ class RedmineApiClient {
     required String normalizedBaseUrl,
     required bool isWeb,
   }) {
-    final trimmed = urlOrPath.trim();
+    final sanitized = urlOrPath.contains(' ')
+        ? urlOrPath.replaceAll(' ', '%20')
+        : urlOrPath;
+    final trimmed = sanitized.trim();
     final base = normalizedBaseUrl.trim();
     if (!isWeb) {
       return trimmed.startsWith('http')

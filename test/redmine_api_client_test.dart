@@ -1389,5 +1389,23 @@ void main() {
       ),
       'https://cdn.other.test/files/12.jpg',
     );
+
+    expect(
+      RedmineApiClient.resolveAttachmentRequestPath(
+        'https://redmine.example.com/sub/attachments/download/12/Screenshot 2026-12-11 112852.png',
+        normalizedBaseUrl: 'https://redmine.example.com/sub',
+        isWeb: true,
+      ),
+      '/attachments/download/12/Screenshot%202026-12-11%20112852.png',
+    );
+
+    expect(
+      RedmineApiClient.resolveAttachmentRequestPath(
+        'https://redmine.example.com/sub/attachments/download/12/Screenshot%202026-12-11%20112852.png',
+        normalizedBaseUrl: 'https://redmine.example.com/sub',
+        isWeb: true,
+      ),
+      '/attachments/download/12/Screenshot%202026-12-11%20112852.png',
+    );
   });
 }
