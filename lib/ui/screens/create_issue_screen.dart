@@ -8,6 +8,7 @@ import '../../data/api/redmine_api_client.dart';
 import '../../data/models/redmine_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/app_providers.dart';
+import '../../services/form_rule_engine.dart';
 import '../../services/local_file_store.dart';
 import '../../services/photo_processor.dart';
 import '../../utils/redmine_validation_helper.dart';
@@ -799,6 +800,32 @@ class _CreateIssueScreenState extends ConsumerState<CreateIssueScreen> {
     final nonAttCfs = scopedCfs.where((cf) => !cf.isAttachment).toList();
     final attCfs = scopedCfs.where((cf) => cf.isAttachment).toList();
 
+    final server = ref.watch(activeServerProvider);
+    final allRuleSets = ref.watch(formRulesProvider);
+    final currentProject = widget.metadata?.projects
+        .cast<RedmineProject?>()
+        .firstWhere((p) => p?.id == _projectId, orElse: () => null);
+    final matchingRules = allRuleSets
+        .where((r) => r.matchesServerAndProject(
+              serverBaseUrl: server?.baseUrl ?? '',
+              currentProjectIdentifier: currentProject?.identifier,
+            ))
+        .toList();
+    final ruleEngine = FormRuleEngine(
+      ruleSets: matchingRules,
+      customFields: scopedCfs,
+    );
+
+    // Initial derived value population
+    final initialDerived = ruleEngine.evaluateAutofill(currentValues: _cfValues);
+    for (final entry in initialDerived.entries) {
+      if ((_cfValues[entry.key] ?? '').isEmpty) {
+        _cfValues[entry.key] = entry.value;
+        _textCfCtrls.putIfAbsent(entry.key, () => TextEditingController()).text =
+            entry.value;
+      }
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(_isEditingDraft ? s.editDraftTitle : s.createIssueTitle),
@@ -1167,7 +1194,7 @@ class _CreateIssueScreenState extends ConsumerState<CreateIssueScreen> {
                     ),
                     for (final cf in nonAttCfs) ...[
                       const SizedBox(height: 10),
-                      _buildCustomFieldInput(cf, s),
+                      _buildCustomFieldInput(cf, s, ruleEngine),
                     ],
                   ],
                 ),
@@ -1480,17 +1507,58 @@ class _CreateIssueScreenState extends ConsumerState<CreateIssueScreen> {
     );
   }
 
-  Widget _buildCustomFieldInput(RedmineCustomFieldDef cf, AppStrings s) {
+  void _onCustomFieldChanged(
+    int cfId,
+    String newValue,
+    FormRuleEngine ruleEngine,
+  ) {
+    final oldVal = _cfValues[cfId] ?? '';
+    if (oldVal == newValue) return;
+
+    setState(() {
+      _cfValues[cfId] = newValue;
+      _textCfCtrls[cfId]?.text = newValue;
+
+      // 1. Invalidate dependent cascade fields if parent changed
+      final resets = ruleEngine.checkDependentFieldInvalidations(
+        changedFieldId: cfId,
+        newParentValue: newValue,
+        currentValues: _cfValues,
+      );
+      for (final entry in resets.entries) {
+        _cfValues[entry.key] = entry.value;
+        _textCfCtrls[entry.key]?.text = entry.value;
+      }
+
+      // 2. Evaluate lookup autofill
+      final derived = ruleEngine.evaluateAutofill(currentValues: _cfValues);
+      for (final entry in derived.entries) {
+        _cfValues[entry.key] = entry.value;
+        _textCfCtrls.putIfAbsent(entry.key, () => TextEditingController()).text =
+            entry.value;
+      }
+    });
+  }
+
+  Widget _buildCustomFieldInput(
+    RedmineCustomFieldDef cf,
+    AppStrings s,
+    FormRuleEngine ruleEngine,
+  ) {
     final isRequired = _isCfRequired(cf);
 
     if (cf.isList && cf.possibleValues.isNotEmpty) {
+      final filteredOptions = ruleEngine.filterOptions(
+        targetField: cf,
+        currentValues: _cfValues,
+      );
       final currentVal = _cfValues[cf.id] ?? '';
       final optionLabels = <String, String>{
-        for (final pv in cf.possibleValues) pv.value: pv.label,
+        for (final pv in filteredOptions) pv.value: pv.label,
       };
       return FormField<String>(
         key: ValueKey(
-          'cf_${_formRevision}_${_projectId}_${_trackerId}_${cf.id}_${cf.possibleValues.length}_${cf.allowCustomValue}',
+          'cf_${_formRevision}_${_projectId}_${_trackerId}_${cf.id}_${filteredOptions.length}_${cf.allowCustomValue}',
         ),
         initialValue: currentVal,
         validator: isRequired
@@ -1510,16 +1578,13 @@ class _CreateIssueScreenState extends ConsumerState<CreateIssueScreen> {
                     final picked = await showSearchablePickerSheet(
                       context: context,
                       title: cf.name,
-                      options: cf.possibleValues.map((e) => e.value).toList(),
+                      options: filteredOptions.map((e) => e.value).toList(),
                       optionLabels: optionLabels,
                       currentValue: displayedVal,
                       allowCustomInput: cf.allowCustomValue,
                     );
                     if (picked != null && mounted) {
-                      setState(() {
-                        _cfValues[cf.id] = picked;
-                        _textCfCtrls[cf.id]?.text = picked;
-                      });
+                      _onCustomFieldChanged(cf.id, picked, ruleEngine);
                       field.didChange(picked);
                     }
                   },
@@ -1547,10 +1612,36 @@ class _CreateIssueScreenState extends ConsumerState<CreateIssueScreen> {
       );
     }
 
+    final isReadonly = ruleEngine.isFieldReadonly(cf);
     final ctrl = _textCfCtrls.putIfAbsent(
       cf.id,
       () => TextEditingController(text: _cfValues[cf.id] ?? ''),
     );
+
+    if (isReadonly) {
+      return TextFormField(
+        controller: ctrl,
+        readOnly: true,
+        decoration: InputDecoration(
+          labelText: isRequired ? '${cf.name} *' : cf.name,
+          helperText: s.ruleAutoDerivedReadonlyHint,
+          border: const OutlineInputBorder(),
+          isDense: true,
+          filled: true,
+          fillColor: const Color(0xFFF1F5F9),
+          suffixIcon: const Icon(
+            Icons.lock_outline,
+            size: 18,
+            color: Color(0xFF94A3B8),
+          ),
+        ),
+        validator: isRequired
+            ? (v) =>
+                (v == null || v.trim().isEmpty) ? s.pleaseEnterField(cf.name) : null
+            : null,
+      );
+    }
+
     return TextFormField(
       controller: ctrl,
       decoration: InputDecoration(
@@ -1558,7 +1649,7 @@ class _CreateIssueScreenState extends ConsumerState<CreateIssueScreen> {
         border: const OutlineInputBorder(),
         isDense: true,
       ),
-      onChanged: (v) => _cfValues[cf.id] = v,
+      onChanged: (v) => _onCustomFieldChanged(cf.id, v, ruleEngine),
       validator: isRequired
           ? (v) =>
               (v == null || v.trim().isEmpty) ? s.pleaseEnterField(cf.name) : null

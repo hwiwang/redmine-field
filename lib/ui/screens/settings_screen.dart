@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models/app_settings.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/app_providers.dart';
+import 'form_rules_screen.dart';
 import 'help_about_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -360,6 +361,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                   ],
                 ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          _SectionTitle(str.formRulesSettingsTitle),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.alt_route),
+              title: Text(str.formRulesScreenTitle),
+              subtitle: Text(str.formRulesSettingsSubtitle),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const FormRulesScreen()),
               ),
             ),
           ),

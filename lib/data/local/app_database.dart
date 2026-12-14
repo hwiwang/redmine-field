@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import '../models/form_rule_models.dart';
 import '../models/redmine_models.dart';
 import '../../utils/redmine_validation_helper.dart';
 
@@ -19,7 +20,7 @@ class AppDatabase {
     final fullPath = p.join(dbPath, 'redmine_field.db');
     _db = await openDatabase(
       fullPath,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async => createSchema(db),
       onUpgrade: (db, oldVersion, newVersion) async =>
           upgradeSchema(db, oldVersion, newVersion),
@@ -35,6 +36,9 @@ class AppDatabase {
     if (oldVersion < 2) {
       await _createLocalBlobsTable(db);
     }
+    if (oldVersion < 3) {
+      await _createFormRulesTable(db);
+    }
   }
 
   static Future<void> _createLocalBlobsTable(Database db) async {
@@ -43,6 +47,19 @@ class AppDatabase {
         blob_key TEXT PRIMARY KEY,
         bytes BLOB NOT NULL,
         created_at TEXT NOT NULL
+      )
+    ''');
+  }
+
+  static Future<void> _createFormRulesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS form_rules (
+        rule_id TEXT PRIMARY KEY,
+        server_pattern TEXT NOT NULL,
+        project_pattern TEXT NOT NULL,
+        name TEXT NOT NULL,
+        rule_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       )
     ''');
   }
@@ -442,5 +459,68 @@ class AppDatabase {
       where: 'blob_key = ?',
       whereArgs: [blobKey],
     );
+  }
+
+  // === Dynamic Form Rules ===
+
+  Future<void> saveFormRuleSet(ProjectFormRuleSet ruleSet) async {
+    final db = await database;
+    await db.insert(
+      'form_rules',
+      {
+        'rule_id': ruleSet.id,
+        'server_pattern': ruleSet.serverUrlPattern ?? '',
+        'project_pattern': ruleSet.projectIdentifier ?? '',
+        'name': ruleSet.name,
+        'rule_json': jsonEncode(ruleSet.toJson()),
+        'updated_at': ruleSet.updatedAt,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> saveAllFormRuleSets(List<ProjectFormRuleSet> ruleSets) async {
+    for (final r in ruleSets) {
+      await saveFormRuleSet(r);
+    }
+  }
+
+  Future<List<ProjectFormRuleSet>> listAllFormRuleSets() async {
+    final db = await database;
+    final rows = await db.query('form_rules', orderBy: 'updated_at DESC');
+    final results = <ProjectFormRuleSet>[];
+    for (final row in rows) {
+      try {
+        final jsonStr = row['rule_json'] as String?;
+        if (jsonStr != null && jsonStr.isNotEmpty) {
+          final map = jsonDecode(jsonStr) as Map<String, dynamic>;
+          results.add(ProjectFormRuleSet.fromJson(map));
+        }
+      } catch (_) {}
+    }
+    return results;
+  }
+
+  Future<List<ProjectFormRuleSet>> loadMatchingRuleSets({
+    required String serverBaseUrl,
+    String? projectIdentifier,
+  }) async {
+    final all = await listAllFormRuleSets();
+    return all
+        .where((r) => r.matchesServerAndProject(
+              serverBaseUrl: serverBaseUrl,
+              currentProjectIdentifier: projectIdentifier,
+            ))
+        .toList();
+  }
+
+  Future<void> deleteFormRuleSet(String ruleId) async {
+    final db = await database;
+    await db.delete('form_rules', where: 'rule_id = ?', whereArgs: [ruleId]);
+  }
+
+  Future<void> clearAllFormRules() async {
+    final db = await database;
+    await db.delete('form_rules');
   }
 }

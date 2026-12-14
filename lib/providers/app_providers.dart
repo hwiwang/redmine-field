@@ -1,8 +1,10 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/api/redmine_api_client.dart';
 import '../data/local/app_database.dart';
 import '../data/models/app_settings.dart';
+import '../data/models/form_rule_models.dart';
 import '../data/models/redmine_models.dart';
 import '../services/local_file_store.dart';
 import '../services/outbox_sync_service.dart';
@@ -260,4 +262,58 @@ final outboxProvider =
     ref.watch(appDatabaseProvider),
     ref.watch(outboxSyncServiceProvider),
   );
+});
+
+// === Form Rules ===
+
+class FormRulesNotifier extends StateNotifier<List<ProjectFormRuleSet>> {
+  final AppDatabase _db;
+
+  FormRulesNotifier(this._db) : super(const []) {
+    reload();
+  }
+
+  Future<void> reload() async {
+    state = await _db.listAllFormRuleSets();
+  }
+
+  Future<int> importRulesFromJson(String jsonContent) async {
+    final list = ProjectFormRuleSet.parseRuleSets(jsonContent);
+    if (list.isEmpty) {
+      throw const FormatException('未识别到有效的表单规则配置');
+    }
+    await _db.saveAllFormRuleSets(list);
+    await reload();
+    return list.length;
+  }
+
+  Future<int> syncRulesFromUrl(String url) async {
+    final dio = Dio();
+    final res = await dio.get<String>(
+      url.trim(),
+      options: Options(responseType: ResponseType.plain),
+    );
+    final body = res.data ?? '';
+    return importRulesFromJson(body);
+  }
+
+  Future<void> saveRuleSet(ProjectFormRuleSet ruleSet) async {
+    await _db.saveFormRuleSet(ruleSet);
+    await reload();
+  }
+
+  Future<void> deleteRuleSet(String ruleId) async {
+    await _db.deleteFormRuleSet(ruleId);
+    await reload();
+  }
+
+  Future<void> clearAll() async {
+    await _db.clearAllFormRules();
+    await reload();
+  }
+}
+
+final formRulesProvider =
+    StateNotifierProvider<FormRulesNotifier, List<ProjectFormRuleSet>>((ref) {
+  return FormRulesNotifier(ref.watch(appDatabaseProvider));
 });

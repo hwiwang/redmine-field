@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redmine_field/data/api/redmine_api_client.dart';
 import 'package:redmine_field/data/local/app_database.dart';
+import 'package:redmine_field/data/models/form_rule_models.dart';
 import 'package:redmine_field/data/models/redmine_models.dart';
 import 'package:redmine_field/l10n/app_localizations.dart';
 import 'package:redmine_field/main.dart';
@@ -183,6 +184,47 @@ class _InMemoryAppDatabase extends AppDatabase {
   @override
   Future<void> deleteBlob(String blobKey) async {
     _blobs.remove(blobKey);
+  }
+
+  final Map<String, ProjectFormRuleSet> _rules = {};
+
+  @override
+  Future<void> saveFormRuleSet(ProjectFormRuleSet ruleSet) async {
+    _rules[ruleSet.id] = ruleSet;
+  }
+
+  @override
+  Future<void> saveAllFormRuleSets(List<ProjectFormRuleSet> ruleSets) async {
+    for (final r in ruleSets) {
+      _rules[r.id] = r;
+    }
+  }
+
+  @override
+  Future<List<ProjectFormRuleSet>> listAllFormRuleSets() async =>
+      _rules.values.toList();
+
+  @override
+  Future<List<ProjectFormRuleSet>> loadMatchingRuleSets({
+    required String serverBaseUrl,
+    String? projectIdentifier,
+  }) async {
+    return _rules.values
+        .where((r) => r.matchesServerAndProject(
+              serverBaseUrl: serverBaseUrl,
+              currentProjectIdentifier: projectIdentifier,
+            ))
+        .toList();
+  }
+
+  @override
+  Future<void> deleteFormRuleSet(String ruleId) async {
+    _rules.remove(ruleId);
+  }
+
+  @override
+  Future<void> clearAllFormRules() async {
+    _rules.clear();
   }
 }
 
