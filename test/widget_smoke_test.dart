@@ -456,7 +456,7 @@ void main() {
     expect(find.text('开发者信息'), findsOneWidget);
     expect(find.text('wanghui@ctci.com'), findsOneWidget);
     expect(find.text(kGithubRepoUrl), findsOneWidget);
-    expect(find.text('v1.0.3 (Build 4)'), findsOneWidget);
+    expect(find.text('v1.0.4 (Build 5)'), findsOneWidget);
     expect(find.text('隐私与数据安全声明'), findsOneWidget);
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('查看开源软件许可'), findsOneWidget);
@@ -2549,6 +2549,119 @@ void main() {
     await tester.pumpAndSettle();
     expect(launcher.installedApkPaths, ['/tmp/updates/redmine-field-v1.0.9-android.apk']);
   });
+
+  testWidgets(
+      'Update dialog auto-refreshes metadata on download failure and prevents error banner overlap at 360x780',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final launcher = _FakePlatformLauncher(
+      isAndroid: true,
+      canInstall: true,
+    );
+    var checkCount = 0;
+    var downloadCount = 0;
+    var alwaysFail = true;
+
+    final service = _FakeAppUpdateService(
+      checkHandler: () async {
+        checkCount++;
+        return UpdateCheckResult(
+          currentVersion: kAppVersion,
+          latest: AppReleaseInfo(
+            tagName: 'v1.0.9',
+            version: '1.0.9',
+            title: 'Redmine Field v1.0.9',
+            notes: List.filled(6, '更新说明详情：修复问题并优化稳定性。').join('\n'),
+            htmlUrl: '$kGithubRepoUrl/releases/tag/v1.0.9',
+            assets: [
+              ReleaseAsset(
+                name: 'redmine-field-v1.0.9-android.apk',
+                downloadUrl:
+                    '$kGithubRepoUrl/releases/download/v1.0.9/redmine-field-v1.0.9-android.apk',
+                size: checkCount == 1 ? 70375209 : 70374103,
+              ),
+            ],
+          ),
+          hasUpdate: true,
+          isDebugChannel: false,
+          matchedAndroidAsset: ReleaseAsset(
+            name: 'redmine-field-v1.0.9-android.apk',
+            downloadUrl:
+                '$kGithubRepoUrl/releases/download/v1.0.9/redmine-field-v1.0.9-android.apk',
+            size: checkCount == 1 ? 70375209 : 70374103,
+          ),
+          missingFlavorAsset: false,
+        );
+      },
+      downloadHandler: (asset) async {
+        downloadCount++;
+        if (alwaysFail) {
+          throw const AppUpdateException(
+            'Size mismatch: expected 70375209, got 70374103',
+          );
+        }
+        return ApkDownloadResult(
+          filePath: '/tmp/updates/${asset.name}',
+          sha256Verified: true,
+        );
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppStrings.localizationsDelegates,
+        supportedLocales: kSupportedAppLocales,
+        home: HelpAboutScreen(
+          updateService: service,
+          platformLauncher: launcher,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('检查更新'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+
+    // 1. Both initial and auto-refreshed attempt fail -> shows error banner WITHOUT overlapping buttons
+    await tester.tap(find.text('立即下载并安装'));
+    await tester.pumpAndSettle();
+    expect(checkCount, 2);
+    expect(downloadCount, 2);
+    final errFinder = find.textContaining('下载或校验失败');
+    expect(errFinder, findsOneWidget);
+
+    final errRect = tester.getRect(errFinder);
+    for (final label in ['立即下载并安装', '稍后再说', '复制链接', '浏览器打开']) {
+      final btnRect = tester.getRect(find.text(label));
+      expect(
+        errRect.bottom,
+        lessThanOrEqualTo(btnRect.top + 1),
+        reason: 'Error banner must sit above $label button without overlapping',
+      );
+    }
+
+    // 2. Now make subsequent refreshed download succeed -> retry installs cleanly
+    alwaysFail = false;
+    await tester.tap(find.text('立即下载并安装'));
+    await tester.pumpAndSettle();
+    expect(
+      launcher.installedApkPaths,
+      ['/tmp/updates/redmine-field-v1.0.9-android.apk'],
+    );
+  });
 }
 
 class _FakePlatformLauncher implements PlatformLauncher {
@@ -2589,8 +2702,12 @@ class _FakePlatformLauncher implements PlatformLauncher {
 
 class _FakeAppUpdateService extends AppUpdateService {
   final Future<UpdateCheckResult> Function() checkHandler;
+  final Future<ApkDownloadResult> Function(ReleaseAsset asset)? downloadHandler;
 
-  _FakeAppUpdateService({required this.checkHandler});
+  _FakeAppUpdateService({
+    required this.checkHandler,
+    this.downloadHandler,
+  });
 
   @override
   Future<UpdateCheckResult> checkForUpdate({
@@ -2608,6 +2725,9 @@ class _FakeAppUpdateService extends AppUpdateService {
     void Function()? onVerifying,
     CancelToken? cancelToken,
   }) async {
+    if (downloadHandler != null) {
+      return downloadHandler!(asset);
+    }
     onSourceChanged?.call(null);
     onProgress?.call(asset.size, asset.size);
     onVerifying?.call();

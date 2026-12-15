@@ -21,7 +21,7 @@ Future<void> renameTempFile(String partPath, String finalPath) =>
 Future<void> deleteFileIfExists(String filePath) =>
     impl.deleteFileIfExists(filePath);
 
-Future<void> downloadToFile({
+Future<int?> downloadToFile({
   required Dio dio,
   required String url,
   required String savePath,

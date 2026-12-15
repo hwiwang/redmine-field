@@ -371,5 +371,98 @@ invalid line
         ),
       );
     });
+
+    test(
+        'succeeds when stale asset.size differs but Content-Length, PK header, and SHA256SUMS.txt match',
+        () async {
+      final validApkBytes = Uint8List.fromList([
+        0x50, 0x4B, 0x03, 0x04, // PK\x03\x04
+        ...List<int>.generate(120, (i) => (i * 3) & 0xFF),
+      ]);
+      final expectedHash = sha256.convert(validApkBytes).toString().toLowerCase();
+
+      const assetUrl =
+          'https://github.com/hwiwang/redmine-field/releases/download/v1.0.3/redmine-field-v1.0.3-android.apk';
+      const checksumUrl =
+          'https://github.com/hwiwang/redmine-field/releases/download/v1.0.3/SHA256SUMS.txt';
+
+      final dio = Dio();
+      dio.httpClientAdapter = _StubAdapter((options) async {
+        expect(options.headers['Cache-Control'], 'no-cache');
+        final url = options.uri.toString();
+        if (url == checksumUrl) {
+          return ResponseBody.fromString(
+            '$expectedHash  redmine-field-v1.0.3-android.apk\n',
+            200,
+          );
+        }
+        return _bytesResponse(validApkBytes);
+      });
+
+      final service = AppUpdateService(
+        dio: dio,
+        mirrorPrefixes: const [],
+        tempDirPathProvider: () async => tempDir.path,
+      );
+
+      final result = await service.downloadAndVerifyApk(
+        asset: const ReleaseAsset(
+          name: 'redmine-field-v1.0.3-android.apk',
+          downloadUrl: assetUrl,
+          size: 70375209, // stale API size before CI overwrite
+        ),
+        checksumAsset: const ReleaseAsset(
+          name: 'SHA256SUMS.txt',
+          downloadUrl: checksumUrl,
+        ),
+      );
+
+      expect(result.sha256Verified, isTrue);
+      expect(await File(result.filePath).length(), validApkBytes.length);
+    });
+
+    test('rejects truncated download when file length is less than Content-Length',
+        () async {
+      final truncatedBytes = Uint8List.fromList([
+        0x50, 0x4B, 0x03, 0x04,
+        1, 2, 3, 4,
+      ]);
+      const assetUrl =
+          'https://github.com/hwiwang/redmine-field/releases/download/v1.0.3/redmine-field-v1.0.3-android.apk';
+
+      final dio = Dio();
+      dio.httpClientAdapter = _StubAdapter((options) async {
+        return ResponseBody.fromBytes(
+          truncatedBytes,
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/octet-stream'],
+            Headers.contentLengthHeader: ['99999'],
+          },
+        );
+      });
+
+      final service = AppUpdateService(
+        dio: dio,
+        mirrorPrefixes: const [],
+        tempDirPathProvider: () async => tempDir.path,
+      );
+
+      await expectLater(
+        service.downloadAndVerifyApk(
+          asset: const ReleaseAsset(
+            name: 'redmine-field-v1.0.3-android.apk',
+            downloadUrl: assetUrl,
+          ),
+        ),
+        throwsA(
+          isA<AppUpdateException>().having(
+            (e) => e.message,
+            'message',
+            contains('Download truncated'),
+          ),
+        ),
+      );
+    });
   });
 }

@@ -1,18 +1,6 @@
 name: Build iOS Field IPA (Unsigned)
 
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - 'web/**'
-      - 'build/web/**'
-      - 'nginx.conf'
-      - 'Dockerfile'
-      - 'docker-entrypoint.sh'
-      - 'docker-compose.yml'
-      - 'docs/**'
-      - '**.md'
   workflow_dispatch:
 
 jobs:

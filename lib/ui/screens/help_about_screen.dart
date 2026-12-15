@@ -6,8 +6,8 @@ import '../../l10n/app_localizations.dart';
 import '../../services/app_update_service.dart';
 import '../../services/app_updater/platform_launcher.dart';
 
-const String kAppVersion = '1.0.3';
-const String kAppBuildNumber = '4';
+const String kAppVersion = '1.0.4';
+const String kAppBuildNumber = '5';
 
 class HelpAboutScreen extends StatefulWidget {
   final AppUpdateService? updateService;
@@ -392,6 +392,7 @@ class _UpdateAvailableDialog extends StatefulWidget {
 }
 
 class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
+  late UpdateCheckResult _currentResult;
   _DialogDownloadStage _stage = _DialogDownloadStage.idle;
   int _receivedBytes = 0;
   int _totalBytes = 0;
@@ -399,6 +400,12 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
   String? _errorMessage;
   String? _downloadedApkPath;
   CancelToken? _cancelToken;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentResult = widget.result;
+  }
 
   @override
   void dispose() {
@@ -414,8 +421,8 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
-  Future<void> _startDownload() async {
-    final asset = widget.result.matchedAndroidAsset;
+  Future<void> _startDownload({bool allowMetadataRefresh = true}) async {
+    final asset = _currentResult.matchedAndroidAsset;
     if (asset == null) return;
     final s = AppStrings.of(context);
     final token = CancelToken();
@@ -432,7 +439,7 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
     try {
       final downloadResult = await widget.updateService.downloadAndVerifyApk(
         asset: asset,
-        checksumAsset: widget.result.checksumAsset,
+        checksumAsset: _currentResult.checksumAsset,
         cancelToken: token,
         onSourceChanged: (mirror) {
           if (!mounted) return;
@@ -464,19 +471,44 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
           _stage = _DialogDownloadStage.idle;
           _errorMessage = s.updateDownloadCancelled;
         });
-      } else {
-        setState(() {
-          _stage = _DialogDownloadStage.failed;
-          _errorMessage = e.message ?? e.toString();
-        });
+        return;
       }
+      await _handleDownloadError(
+        e.message ?? e.toString(),
+        allowMetadataRefresh: allowMetadataRefresh,
+      );
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _stage = _DialogDownloadStage.failed;
-        _errorMessage = e.toString();
-      });
+      await _handleDownloadError(
+        e.toString(),
+        allowMetadataRefresh: allowMetadataRefresh,
+      );
     }
+  }
+
+  Future<void> _handleDownloadError(
+    String message, {
+    required bool allowMetadataRefresh,
+  }) async {
+    if (allowMetadataRefresh) {
+      try {
+        final refreshed = await widget.updateService.checkForUpdate(
+          currentVersion: _currentResult.currentVersion,
+          isDebugBuild: _currentResult.isDebugChannel,
+        );
+        if (!mounted) return;
+        if (refreshed.matchedAndroidAsset != null) {
+          setState(() => _currentResult = refreshed);
+          await _startDownload(allowMetadataRefresh: false);
+          return;
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() {
+      _stage = _DialogDownloadStage.failed;
+      _errorMessage = message;
+    });
   }
 
   Future<void> _tryInstallDownloadedApk() async {
@@ -526,12 +558,12 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
-    final release = widget.result.latest;
-    final matchedAsset = widget.result.matchedAndroidAsset;
+    final release = _currentResult.latest;
+    final matchedAsset = _currentResult.matchedAndroidAsset;
     final isAndroid = widget.platformLauncher.isAndroid;
     final canDownloadInApp = isAndroid && matchedAsset != null;
     final fallbackLink = matchedAsset?.downloadUrl ?? release.htmlUrl;
-    final channelLabel = widget.result.isDebugChannel
+    final channelLabel = _currentResult.isDebugChannel
         ? s.updateChannelDebug
         : s.updateChannelRelease;
     final progressValue = _totalBytes > 0
@@ -539,6 +571,11 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
         : null;
 
     return AlertDialog(
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+      contentPadding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       title: Text(s.updateAvailableTitle),
       content: SizedBox(
         width: 400,
@@ -553,7 +590,7 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
               children: [
                 Text(
                   s.updateVersionChange(
-                    widget.result.currentVersion,
+                    _currentResult.currentVersion,
                     release.version,
                   ),
                   style: const TextStyle(
@@ -607,7 +644,7 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
             ),
             const SizedBox(height: 4),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 190),
+              constraints: const BoxConstraints(maxHeight: 140),
               child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
@@ -630,7 +667,7 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
                 ),
               ),
             ),
-            if (widget.result.missingFlavorAsset && isAndroid) ...[
+            if (_currentResult.missingFlavorAsset && isAndroid) ...[
               const SizedBox(height: 10),
               _NoticeBanner(
                 color: const Color(0xFFFEF3C7),
@@ -732,45 +769,79 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
             child: Text(s.updateCancelDownload),
           ),
         ] else if (_stage == _DialogDownloadStage.awaitingPermission) ...[
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(s.updateLater),
-          ),
-          OutlinedButton(
-            onPressed: () =>
-                widget.platformLauncher.openInstallPermissionSettings(),
-            child: Text(s.updateOpenPermissionSettings),
-          ),
-          FilledButton(
-            onPressed: _tryInstallDownloadedApk,
-            child: Text(s.updateContinueInstall),
+          SizedBox(
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FilledButton(
+                  onPressed: _tryInstallDownloadedApk,
+                  child: Text(s.updateContinueInstall),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text(s.updateLater),
+                    ),
+                    OutlinedButton(
+                      onPressed: () =>
+                          widget.platformLauncher.openInstallPermissionSettings(),
+                      child: Text(s.updateOpenPermissionSettings),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ] else ...[
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(s.updateLater),
+          SizedBox(
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (canDownloadInApp)
+                  FilledButton.icon(
+                    onPressed: _startDownload,
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    label: Text(s.updateDownloadAndInstall),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: () => _openBrowser(release.htmlUrl),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: Text(s.updateOpenInBrowser),
+                  ),
+                const SizedBox(height: 6),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text(s.updateLater),
+                    ),
+                    TextButton(
+                      onPressed: () => _copyLink(fallbackLink),
+                      child: Text(s.updateCopyLink),
+                    ),
+                    if (canDownloadInApp)
+                      OutlinedButton(
+                        onPressed: () => _openBrowser(release.htmlUrl),
+                        child: Text(s.updateOpenInBrowser),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          TextButton(
-            onPressed: () => _copyLink(fallbackLink),
-            child: Text(s.updateCopyLink),
-          ),
-          if (canDownloadInApp) ...[
-            OutlinedButton(
-              onPressed: () => _openBrowser(release.htmlUrl),
-              child: Text(s.updateOpenInBrowser),
-            ),
-            FilledButton.icon(
-              onPressed: _startDownload,
-              icon: const Icon(Icons.download_rounded, size: 18),
-              label: Text(s.updateDownloadAndInstall),
-            ),
-          ] else ...[
-            FilledButton.icon(
-              onPressed: () => _openBrowser(release.htmlUrl),
-              icon: const Icon(Icons.open_in_new_rounded, size: 18),
-              label: Text(s.updateOpenInBrowser),
-            ),
-          ],
         ],
       ],
     );

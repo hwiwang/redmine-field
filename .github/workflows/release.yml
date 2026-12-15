@@ -1,4 +1,4 @@
-name: Release Mobile Artifacts (Android APK & iOS IPA)
+name: Release Android Artifacts (APK)
 
 on:
   push:
@@ -82,47 +82,9 @@ jobs:
           name: release-android-apk
           path: dist-release/*.apk
 
-  build-ios:
-    name: Build Unsigned iOS IPA
-    runs-on: macos-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          cache: true
-
-      - name: Install Flutter dependencies
-        run: flutter pub get
-
-      - name: Static analysis
-        run: flutter analyze --no-pub
-
-      - name: Run unit tests
-        run: flutter test --no-pub
-
-      - name: Build unsigned iOS Release app
-        run: flutter build ios --release --no-codesign --no-pub
-
-      - name: Package unsigned IPA
-        env:
-          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
-        run: |
-          mkdir -p build/ios/ipa/Payload dist-release
-          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
-          (cd build/ios/ipa && zip -r -y redmine-field-unsigned.ipa Payload)
-          cp build/ios/ipa/redmine-field-unsigned.ipa "dist-release/redmine-field-${TAG_NAME}-ios-unsigned.ipa"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-ios-ipa
-          path: dist-release/*.ipa
-
   publish-release:
     name: Publish GitHub Release
-    needs: [build-android, build-ios]
+    needs: [build-android]
     runs-on: ubuntu-latest
 
     steps:
@@ -138,7 +100,6 @@ jobs:
         run: |
           mkdir -p release-files
           cp artifacts/release-android-apk/*.apk release-files/
-          cp artifacts/release-ios-ipa/*.ipa release-files/
           (cd release-files && sha256sum * > SHA256SUMS.txt)
 
       - name: Create or update GitHub Release
@@ -149,5 +110,4 @@ jobs:
           generate_release_notes: true
           files: |
             release-files/*.apk
-            release-files/*.ipa
             release-files/SHA256SUMS.txt

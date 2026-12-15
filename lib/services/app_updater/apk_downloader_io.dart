@@ -68,22 +68,25 @@ Future<void> deleteFileIfExists(String filePath) async {
   }
 }
 
-Future<void> downloadToFile({
+Future<int?> downloadToFile({
   required Dio dio,
   required String url,
   required String savePath,
   CancelToken? cancelToken,
   void Function(int received, int total)? onProgress,
 }) async {
-  await dio.download(
+  final response = await dio.download(
     url,
     savePath,
     cancelToken: cancelToken,
     deleteOnError: true,
     onReceiveProgress: onProgress,
     options: Options(
+      headers: const {'Cache-Control': 'no-cache'},
       receiveTimeout: const Duration(minutes: 5),
       sendTimeout: const Duration(seconds: 20),
     ),
   );
+  final rawLength = response.headers.value(Headers.contentLengthHeader);
+  return rawLength == null ? null : int.tryParse(rawLength.trim());
 }

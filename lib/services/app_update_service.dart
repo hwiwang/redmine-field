@@ -306,7 +306,10 @@ class AppUpdateService {
           candidate.url,
           options: Options(
             responseType: ResponseType.json,
-            headers: const {'Accept': 'application/vnd.github+json'},
+            headers: const {
+              'Accept': 'application/vnd.github+json',
+              'Cache-Control': 'no-cache',
+            },
             connectTimeout: const Duration(seconds: 10),
             receiveTimeout: const Duration(seconds: 10),
           ),
@@ -341,6 +344,7 @@ class AppUpdateService {
             targetUrl,
             options: Options(
               responseType: ResponseType.plain,
+              headers: const {'Cache-Control': 'no-cache'},
               connectTimeout: const Duration(seconds: 10),
               receiveTimeout: const Duration(seconds: 10),
               followRedirects: true,
@@ -461,7 +465,7 @@ class AppUpdateService {
       await apk_dl.deleteFileIfExists(partPath);
 
       try {
-        await apk_dl.downloadToFile(
+        final responseContentLength = await apk_dl.downloadToFile(
           dio: _dio,
           url: candidate.url,
           savePath: partPath,
@@ -478,9 +482,11 @@ class AppUpdateService {
         if (length <= 0) {
           throw const AppUpdateException('Downloaded file is empty');
         }
-        if (asset.size > 0 && length != asset.size) {
+        if (responseContentLength != null &&
+            responseContentLength > 0 &&
+            length != responseContentLength) {
           throw AppUpdateException(
-            'Size mismatch: expected ${asset.size}, got $length',
+            'Download truncated: expected $responseContentLength bytes, got $length',
           );
         }
 
@@ -500,6 +506,15 @@ class AppUpdateService {
             );
           }
           sha256Verified = true;
+        } else if ((responseContentLength == null ||
+                responseContentLength <= 0) &&
+            asset.size > 0 &&
+            length != asset.size) {
+          // Only fall back to API metadata size when neither Content-Length
+          // nor SHA256SUMS.txt is available to validate the payload.
+          throw AppUpdateException(
+            'Size mismatch: expected ${asset.size}, got $length',
+          );
         }
 
         await apk_dl.renameTempFile(partPath, finalPath);
@@ -545,6 +560,7 @@ class AppUpdateService {
           cancelToken: cancelToken,
           options: Options(
             responseType: ResponseType.plain,
+            headers: const {'Cache-Control': 'no-cache'},
             connectTimeout: const Duration(seconds: 8),
             receiveTimeout: const Duration(seconds: 10),
           ),
@@ -576,6 +592,7 @@ class AppUpdateService {
         url,
         options: Options(
           responseType: ResponseType.plain,
+          headers: const {'Cache-Control': 'no-cache'},
           connectTimeout: const Duration(seconds: 8),
           receiveTimeout: const Duration(seconds: 10),
         ),

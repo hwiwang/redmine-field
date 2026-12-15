@@ -15,3 +15,9 @@
 3. **构建产物验证（如涉及产物提交）**：
    - 若改动需要更新打包产物（如 `build/web/`），必须先在本地成功构建并确认无编译错误：`flutter build web --release`。
 4. **仅在上述所有检查均顺利通过后**，方可执行 `git add`、`git commit` 以及 `git push`。
+
+## GitHub Release 原子发布规范
+
+1. 发布新版本时，本地完成前置检查、升级版本号与 `build/web/` 后，只需提交并推送 `main` 分支与 `v*` 标签（例如 `v1.0.4`）。
+2. 全部正式 Release 产物统一由 `.github/workflows/release.yml` 一次性原子构建并发布（包含 `redmine-field-<tag>-android.apk`、`redmine-field-<tag>-android-debug.apk` 与一致的 `SHA256SUMS.txt`），**严禁先手动通过 `gh release` 上传本机 APK**，防止与 CI 产物互相覆盖导致客户端下载校验报 `Size mismatch` 或哈希竞态。
+3. **iOS 暂不参与自动 CI 与 Release 发布**：为节省 GitHub Actions `macos-latest` 用量，`.github/workflows/build-ios-ipa.yml` 仅保留手动 `workflow_dispatch`，`release.yml` 仅构建与发布 Android 产物。
