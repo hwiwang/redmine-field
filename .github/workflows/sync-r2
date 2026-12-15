@@ -1,0 +1,41 @@
+name: Sync APK to Cloudflare R2
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  upload-to-r2:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Download APK from GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          gh release download "${{ github.event.release.tag_name }}" --repo "${{ github.repository }}" --pattern "*.apk" --dir dist
+          ls -la dist
+
+      - name: Upload APK to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://8ec871d1701884655267f11f87d02798.r2.cloudflarestorage.com
+          BUCKET_NAME: redmine-field-app
+        run: |
+          APK_FILE=$(ls dist/*.apk | head -n 1)
+          FILE_NAME=$(basename "$APK_FILE")
+
+          # 1. 上传带原始文件名的版本（存档用）
+          aws s3 cp "$APK_FILE" "s3://$BUCKET_NAME/releases/$FILE_NAME" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --content-type "application/vnd.android.package-archive"
+
+          # 2. 覆盖上传为固定名称 latest.apk（对外分享用）
+          aws s3 cp "$APK_FILE" "s3://$BUCKET_NAME/latest.apk" \
+            --endpoint-url "$R2_ENDPOINT" \
+            --content-type "application/vnd.android.package-archive"
