@@ -35,7 +35,7 @@ jobs:
             --endpoint-url "$R2_ENDPOINT" \
             --content-type "application/vnd.android.package-archive"
 
-          # 2. 覆盖上传为固定名称 latest.apk（对外分享用）
-          aws s3 cp "$APK_FILE" "s3://$BUCKET_NAME/latest.apk" \
+          # 2. 覆盖上传为固定名称 redmine-field-latest.apk（对外分享用）
+          aws s3 cp "$APK_FILE" "s3://$BUCKET_NAME/redmine-field-latest.apk" \
             --endpoint-url "$R2_ENDPOINT" \
             --content-type "application/vnd.android.package-archive"
