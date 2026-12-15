@@ -384,6 +384,19 @@ void main() {
       find.widgetWithText(TextFormField, 'Redmine 地址 (URL)'),
       'https://redmine.example.com/punch',
     );
+
+    // 账号密码 is on the left and selected by default without tapping it
+    final basicRect = tester.getRect(find.text('账号密码'));
+    final apiKeyRect = tester.getRect(find.text('API Key'));
+    expect(basicRect.left, lessThan(apiKeyRect.left));
+    expect(find.widgetWithText(TextFormField, '用户名'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, '密码'), findsOneWidget);
+
+    // Switching to API Key works and switching back preserves basic fields
+    await tester.tap(find.text('API Key'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextFormField, '个人 API Key'), findsOneWidget);
+
     await tester.tap(find.text('账号密码'));
     await tester.pumpAndSettle();
 
@@ -443,7 +456,7 @@ void main() {
     expect(find.text('开发者信息'), findsOneWidget);
     expect(find.text('wanghui@ctci.com'), findsOneWidget);
     expect(find.text(kGithubRepoUrl), findsOneWidget);
-    expect(find.text('v1.0.2 (Build 3)'), findsOneWidget);
+    expect(find.text('v1.0.3 (Build 4)'), findsOneWidget);
     expect(find.text('隐私与数据安全声明'), findsOneWidget);
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('查看开源软件许可'), findsOneWidget);
@@ -2129,9 +2142,11 @@ void main() {
     expect(find.text('新增 Redmine 服务器'), findsOneWidget);
 
     final fields = find.byType(TextFormField);
-    // Field 0: name (leave empty to derive), Field 1: URL, Field 2: API Key
+    // Default auth type is 账号密码:
+    // Field 0: name (leave empty to derive), Field 1: URL, Field 2: username, Field 3: password
     await tester.enterText(fields.at(1), 'https://pmma.example.test/pmma');
-    await tester.enterText(fields.at(2), 'pmma-api-key');
+    await tester.enterText(fields.at(2), 'pmma-user');
+    await tester.enterText(fields.at(3), 'pmma-pass');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 

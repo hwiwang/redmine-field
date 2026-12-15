@@ -6,8 +6,8 @@ import '../../l10n/app_localizations.dart';
 import '../../services/app_update_service.dart';
 import '../../services/app_updater/platform_launcher.dart';
 
-const String kAppVersion = '1.0.2';
-const String kAppBuildNumber = '3';
+const String kAppVersion = '1.0.3';
+const String kAppBuildNumber = '4';
 
 class HelpAboutScreen extends StatefulWidget {
   final AppUpdateService? updateService;

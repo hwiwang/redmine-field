@@ -255,8 +255,8 @@ class AppStrings {
         en: 'Must start with http:// or https://',
       );
   String get authApiKeyRecommended => _t(
-        zh: 'API Key (推荐)',
-        zhHant: 'API Key (推薦)',
+        zh: 'API Key',
+        zhHant: 'API Key',
         en: 'API Key',
       );
   String get authBasic =>
@@ -1369,9 +1369,9 @@ class AppStrings {
         en: 'Could not launch system installer. Please retry or download via browser.',
       );
   String get updateMissingDebugApkNotice => _t(
-        zh: '当前运行为 Debug 调试版，该 Release 暂未上传对应的 Debug APK（正式版与 Debug 版签名不同无法直接覆盖）。请点击下方「浏览器打开」手动查看。',
-        zhHant: '目前執行為 Debug 偵錯版，該 Release 暫未上傳對應的 Debug APK（正式版與 Debug 版簽名不同無法直接覆蓋）。請點擊下方「瀏覽器開啟」手動查看。',
-        en: 'Running Debug build, and no matching Debug APK was uploaded for this release (signatures differ from Release). Open in browser to view.',
+        zh: '当前运行为 Debug 调试版，该 Release 暂未上传对应的 Debug APK。请点击下方「浏览器打开」手动查看。',
+        zhHant: '目前執行為 Debug 偵錯版，該 Release 暫未上傳對應的 Debug APK。請點擊下方「瀏覽器開啟」手動查看。',
+        en: 'Running Debug build, and no matching Debug APK was uploaded for this release. Open in browser to view.',
       );
   String get updateIosNotice => _t(
         zh: 'iOS 版需下载无签名 IPA 后通过 Sideloadly / AltStore 重签安装，请前往 GitHub Releases 页面获取。',

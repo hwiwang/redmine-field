@@ -227,7 +227,7 @@ class _ServerEditorDialogState extends ConsumerState<_ServerEditorDialog> {
     _apiKeyCtrl = TextEditingController(text: init?.apiKey ?? '');
     _userCtrl = TextEditingController(text: init?.username ?? '');
     _passCtrl = TextEditingController(text: init?.password ?? '');
-    _authType = init?.authType ?? ServerAuthType.apiKey;
+    _authType = init?.authType ?? ServerAuthType.basic;
     _unsafeSsl = init?.allowUnsafeSsl ?? false;
     _isDefault = init?.isDefault ?? true;
   }
@@ -410,18 +410,18 @@ class _ServerEditorDialogState extends ConsumerState<_ServerEditorDialog> {
                       SegmentedButton<ServerAuthType>(
                         segments: [
                           ButtonSegment(
-                            value: ServerAuthType.apiKey,
+                            value: ServerAuthType.basic,
                             label: Text(
-                              s.authApiKeyRecommended,
+                              s.authBasic,
                               maxLines: 1,
                               softWrap: false,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           ButtonSegment(
-                            value: ServerAuthType.basic,
+                            value: ServerAuthType.apiKey,
                             label: Text(
-                              s.authBasic,
+                              s.authApiKeyRecommended,
                               maxLines: 1,
                               softWrap: false,
                               overflow: TextOverflow.ellipsis,
