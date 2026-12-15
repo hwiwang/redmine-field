@@ -42,10 +42,15 @@ class UploadedFileToken {
 
 class RedmineApiClient {
   final ServerConnection server;
+  final bool _isWeb;
   late final Dio _dio;
   String? _webSessionCookie;
 
-  RedmineApiClient(this.server, {Dio? dioOverride}) {
+  RedmineApiClient(
+    this.server, {
+    Dio? dioOverride,
+    bool isWebOverride = kIsWeb,
+  }) : _isWeb = isWebOverride {
     final headers = <String, dynamic>{
       'Accept': 'application/json',
     };
@@ -302,7 +307,7 @@ class RedmineApiClient {
     Future<Response<String>> requestForm() {
       final headers = <String, dynamic>{
         'Accept': 'text/html,application/xhtml+xml,*/*',
-        if (_webSessionCookie != null && _webSessionCookie!.isNotEmpty)
+        if (!_isWeb && _webSessionCookie != null && _webSessionCookie!.isNotEmpty)
           'Cookie': _webSessionCookie!,
       };
       return _dio.get<String>(
@@ -324,7 +329,6 @@ class RedmineApiClient {
         res.statusCode == 403 ||
         RedmineFormSchemaParser.isLoginPage(body);
     if (needsWebLogin &&
-        !kIsWeb &&
         server.authType == ServerAuthType.basic &&
         server.username.trim().isNotEmpty &&
         server.password.isNotEmpty) {
@@ -353,7 +357,9 @@ class RedmineApiClient {
         ),
       );
       final cookieJar = <String, String>{};
-      _collectCookies(loginPageRes.headers['set-cookie'], cookieJar);
+      if (!_isWeb) {
+        _collectCookies(loginPageRes.headers['set-cookie'], cookieJar);
+      }
 
       final html = loginPageRes.data ?? '';
       final csrf = RedmineFormSchemaParser.extractCsrfToken(html);
@@ -372,24 +378,32 @@ class RedmineApiClient {
           contentType: Headers.formUrlEncodedContentType,
           headers: {
             'Accept': 'text/html,application/xhtml+xml,*/*',
-            if (cookieJar.isNotEmpty) 'Cookie': _formatCookieHeader(cookieJar),
+            if (!_isWeb && cookieJar.isNotEmpty)
+              'Cookie': _formatCookieHeader(cookieJar),
           },
           responseType: ResponseType.plain,
-          followRedirects: false,
+          followRedirects: _isWeb,
           validateStatus: (code) => code != null && code < 500,
         ),
       );
+
+      final code = postRes.statusCode ?? 0;
+      if (_isWeb) {
+        return code == 200 &&
+            !RedmineFormSchemaParser.isLoginPage(postRes.data ?? '');
+      }
+
       _collectCookies(postRes.headers['set-cookie'], cookieJar);
       if (cookieJar.isEmpty) return false;
 
-      final code = postRes.statusCode ?? 0;
       if (code >= 300 && code < 400) {
         final loc = (postRes.headers.value('location') ?? '').toLowerCase();
         if (loc.contains('/login')) return false;
         _webSessionCookie = _formatCookieHeader(cookieJar);
         return true;
       }
-      if (code == 200 && !RedmineFormSchemaParser.isLoginPage(postRes.data ?? '')) {
+      if (code == 200 &&
+          !RedmineFormSchemaParser.isLoginPage(postRes.data ?? '')) {
         _webSessionCookie = _formatCookieHeader(cookieJar);
         return true;
       }
@@ -740,7 +754,7 @@ class RedmineApiClient {
     Future<Response<String>> requestPage() {
       final headers = <String, dynamic>{
         'Accept': 'text/html,application/xhtml+xml,*/*',
-        if (_webSessionCookie != null && _webSessionCookie!.isNotEmpty)
+        if (!_isWeb && _webSessionCookie != null && _webSessionCookie!.isNotEmpty)
           'Cookie': _webSessionCookie!,
       };
       return _dio.get<String>(
@@ -762,7 +776,6 @@ class RedmineApiClient {
         res.statusCode == 403 ||
         RedmineFormSchemaParser.isLoginPage(body);
     if (needsWebLogin &&
-        !kIsWeb &&
         server.authType == ServerAuthType.basic &&
         server.username.trim().isNotEmpty &&
         server.password.isNotEmpty) {

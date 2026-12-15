@@ -781,6 +781,89 @@ void main() {
     );
   });
 
+  test('fetchProjectFormSchema performs Web mode Basic Auth login using browser cookies and extracts inline scripts', () async {
+    var browserLoggedIn = false;
+    final dio = Dio(BaseOptions(baseUrl: 'https://web.test/redmine-proxy'));
+    dio.httpClientAdapter = _StubAdapter((opts) async {
+      // Browsers forbid JS from setting Cookie header manually
+      expect(opts.headers.containsKey('Cookie'), isFalse);
+
+      if (opts.path == '/projects/2/issues/new') {
+        if (!browserLoggedIn) {
+          return ResponseBody.fromString(
+            '<form action="/login"><input name="username"><input name="password"></form>',
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['text/html'],
+            },
+          );
+        }
+        return ResponseBody.fromString(
+          '''
+          <form id="issue-form">
+            <label for="issue_custom_field_values_9">Sub Sys No.<span class="required"> *</span></label>
+            <select id="issue_custom_field_values_9" name="issue[custom_field_values][9]">
+              <option value=""></option>
+              <option value="SS-01">SS-01</option>
+            </select>
+            <script>
+              \$(function() {
+                \$('#issue_custom_field_values_11').prop('readonly', true);
+              });
+            </script>
+          </form>
+          ''',
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['text/html'],
+          },
+        );
+      }
+      if (opts.path == '/login' && opts.method == 'GET') {
+        return ResponseBody.fromString(
+          '<form action="/login"><input type="hidden" name="authenticity_token" value="web_csrf_1" /></form>',
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['text/html'],
+          },
+        );
+      }
+      if (opts.path == '/login' && opts.method == 'POST') {
+        expect(opts.followRedirects, isTrue);
+        browserLoggedIn = true;
+        // Browser transparently follows 302 and returns 200 non-login page without exposing Set-Cookie
+        return ResponseBody.fromString(
+          '<html><body><div id="my-page">My Page</div></body></html>',
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['text/html'],
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    final client = RedmineApiClient(
+      const ServerConnection(
+        id: 's1',
+        name: 'WebNonAdmin',
+        baseUrl: 'https://example.test',
+        authType: ServerAuthType.basic,
+        username: 'inspector',
+        password: 'pw',
+      ),
+      dioOverride: dio,
+      isWebOverride: true,
+    );
+
+    final schema = await client.fetchProjectFormSchema(projectId: 2, trackerId: 4);
+    expect(schema.isAuthoritative, isTrue);
+    expect(schema.customFields, hasLength(1));
+    expect(schema.customFields.first.name, 'Sub Sys No.');
+    expect(schema.inlineScripts, hasLength(1));
+    expect(schema.inlineScripts.first, contains('issue_custom_field_values_11'));
+  });
+
   test('fetchProjectFormSchema falls back to project issues aggregation when HTML redirects to login', () async {
     final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
     dio.httpClientAdapter = _StubAdapter((opts) async {
