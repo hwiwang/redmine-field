@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +10,8 @@ import 'package:redmine_field/data/api/redmine_api_client.dart';
 import 'package:redmine_field/data/local/app_database.dart';
 import 'package:redmine_field/data/models/redmine_models.dart';
 import 'package:redmine_field/data/models/site_script_models.dart';
+import 'package:redmine_field/services/app_update_service.dart';
+import 'package:redmine_field/services/app_updater/platform_launcher.dart';
 import 'package:redmine_field/services/site_script/site_script_engine.dart';
 import 'package:redmine_field/l10n/app_localizations.dart';
 import 'package:redmine_field/main.dart';
@@ -440,9 +442,16 @@ void main() {
     );
     expect(find.text('开发者信息'), findsOneWidget);
     expect(find.text('wanghui@ctci.com'), findsOneWidget);
-    expect(find.text('v1.0.1 (Build 2)'), findsOneWidget);
+    expect(find.text(kGithubRepoUrl), findsOneWidget);
+    expect(find.text('v1.0.2 (Build 3)'), findsOneWidget);
     expect(find.text('隐私与数据安全声明'), findsOneWidget);
+    expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('查看开源软件许可'), findsOneWidget);
+
+    final licenseRect = tester.getRect(find.text('查看开源软件许可'));
+    final updateRect = tester.getRect(find.text('检查更新'));
+    expect(licenseRect.left, lessThan(updateRect.left));
+    expect((licenseRect.center.dy - updateRect.center.dy).abs(), lessThan(4));
   });
 
   testWidgets(
@@ -942,6 +951,8 @@ void main() {
       scrollable: mainScrollable,
     );
     expect(find.text('wanghui@ctci.com'), findsOneWidget);
+    expect(find.text(kGithubRepoUrl), findsOneWidget);
+    expect(find.text('Check for Updates'), findsOneWidget);
     expect(find.text('Open Source Licenses'), findsOneWidget);
   });
 
@@ -2395,4 +2406,199 @@ void main() {
     expect(find.byIcon(Icons.info_outline), findsNWidgets(2));
     expect(find.text('由站点脚本自动填充（只读）'), findsNothing);
   });
+
+  testWidgets(
+      'HelpAboutScreen opens GitHub URL, copies URL, checks latest version, and triggers Android download/install',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    String? clipboardText;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          clipboardText = args?['text']?.toString();
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    final launcher = _FakePlatformLauncher(
+      isAndroid: true,
+      canInstall: true,
+    );
+    var returnNewVersion = false;
+    final service = _FakeAppUpdateService(
+      checkHandler: () async {
+        if (!returnNewVersion) {
+          return const UpdateCheckResult(
+            currentVersion: kAppVersion,
+            latest: AppReleaseInfo(
+              tagName: 'v$kAppVersion',
+              version: kAppVersion,
+              title: 'v$kAppVersion',
+              notes: '',
+              htmlUrl: kGithubReleasesPageUrl,
+              assets: [],
+            ),
+            hasUpdate: false,
+            isDebugChannel: false,
+            missingFlavorAsset: false,
+          );
+        }
+        return const UpdateCheckResult(
+          currentVersion: kAppVersion,
+          latest: AppReleaseInfo(
+            tagName: 'v1.0.9',
+            version: '1.0.9',
+            title: 'Redmine Field v1.0.9',
+            notes: '- 新增自动检查更新与 APK 安装',
+            htmlUrl: '$kGithubRepoUrl/releases/tag/v1.0.9',
+            assets: [
+              ReleaseAsset(
+                name: 'redmine-field-v1.0.9-android.apk',
+                downloadUrl:
+                    '$kGithubRepoUrl/releases/download/v1.0.9/redmine-field-v1.0.9-android.apk',
+                size: 1024 * 1024,
+              ),
+            ],
+          ),
+          hasUpdate: true,
+          isDebugChannel: false,
+          matchedAndroidAsset: ReleaseAsset(
+            name: 'redmine-field-v1.0.9-android.apk',
+            downloadUrl:
+                '$kGithubRepoUrl/releases/download/v1.0.9/redmine-field-v1.0.9-android.apk',
+            size: 1024 * 1024,
+          ),
+          missingFlavorAsset: false,
+        );
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppStrings.localizationsDelegates,
+        supportedLocales: kSupportedAppLocales,
+        home: HelpAboutScreen(
+          updateService: service,
+          platformLauncher: launcher,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final mainScrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('检查更新'),
+      200,
+      scrollable: mainScrollable,
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Tap GitHub URL -> openUrl called
+    await tester.tap(find.text(kGithubRepoUrl));
+    await tester.pumpAndSettle();
+    expect(launcher.openedUrls, [kGithubRepoUrl]);
+
+    // 2. Tap copy button -> Clipboard updated & SnackBar shown
+    await tester.tap(find.byTooltip('复制 GitHub 地址'));
+    await tester.pumpAndSettle();
+    expect(clipboardText, kGithubRepoUrl);
+    expect(find.text('已复制 GitHub 仓库地址'), findsOneWidget);
+
+    // 3. Check for updates -> already latest
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    expect(find.text('当前已是最新版本 (v$kAppVersion)'), findsOneWidget);
+
+    // 4. Check for updates -> new version dialog -> Download & Install
+    returnNewVersion = true;
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    expect(find.text('发现新版本'), findsOneWidget);
+    expect(find.text('v$kAppVersion → v1.0.9'), findsOneWidget);
+    expect(find.text('- 新增自动检查更新与 APK 安装'), findsOneWidget);
+
+    await tester.tap(find.text('立即下载并安装'));
+    await tester.pumpAndSettle();
+    expect(launcher.installedApkPaths, ['/tmp/updates/redmine-field-v1.0.9-android.apk']);
+  });
+}
+
+class _FakePlatformLauncher implements PlatformLauncher {
+  @override
+  final bool isAndroid;
+  @override
+  bool get isIOS => false;
+  @override
+  bool get isWeb => false;
+
+  final bool canInstall;
+  final List<String> openedUrls = [];
+  final List<String> installedApkPaths = [];
+
+  _FakePlatformLauncher({
+    this.isAndroid = false,
+    this.canInstall = true,
+  });
+
+  @override
+  Future<bool> openUrl(String url) async {
+    openedUrls.add(url);
+    return true;
+  }
+
+  @override
+  Future<bool> canRequestPackageInstalls() async => canInstall;
+
+  @override
+  Future<bool> openInstallPermissionSettings() async => true;
+
+  @override
+  Future<bool> installApk(String filePath) async {
+    installedApkPaths.add(filePath);
+    return true;
+  }
+}
+
+class _FakeAppUpdateService extends AppUpdateService {
+  final Future<UpdateCheckResult> Function() checkHandler;
+
+  _FakeAppUpdateService({required this.checkHandler});
+
+  @override
+  Future<UpdateCheckResult> checkForUpdate({
+    required String currentVersion,
+    bool? isDebugBuild,
+  }) =>
+      checkHandler();
+
+  @override
+  Future<ApkDownloadResult> downloadAndVerifyApk({
+    required ReleaseAsset asset,
+    ReleaseAsset? checksumAsset,
+    void Function(int received, int total)? onProgress,
+    void Function(String? mirrorName)? onSourceChanged,
+    void Function()? onVerifying,
+    CancelToken? cancelToken,
+  }) async {
+    onSourceChanged?.call(null);
+    onProgress?.call(asset.size, asset.size);
+    onVerifying?.call();
+    return ApkDownloadResult(
+      filePath: '/tmp/updates/${asset.name}',
+      sha256Verified: true,
+    );
+  }
 }

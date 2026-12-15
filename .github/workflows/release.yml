@@ -62,16 +62,20 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release --no-pub
 
+      - name: Build debug APK
+        run: flutter build apk --debug --no-pub
+
       - name: Clean up keystore files
         if: always()
         run: rm -f android/upload-keystore.jks android/key.properties
 
-      - name: Stage versioned APK
+      - name: Stage versioned APKs
         env:
           TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           mkdir -p dist-release
           cp build/app/outputs/flutter-apk/app-release.apk "dist-release/redmine-field-${TAG_NAME}-android.apk"
+          cp build/app/outputs/flutter-apk/app-debug.apk "dist-release/redmine-field-${TAG_NAME}-android-debug.apk"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -61,18 +61,24 @@
    ```bash
    git clone <仓库地址> /opt/redmine-field
    cd /opt/redmine-field
-   # 建议创建 .env 指定默认上游与允许代理的 Redmine 主机白名单（逗号分隔，支持 *.domain.com 与 host:port）
-   cat <<'EOF' > .env
+   # 从模板复制 .env（已被 .gitignore 忽略）并按实际环境修改
+   cp .env.example .env
+   nano .env
+   docker compose up -d --build
+   docker logs --tail 20 redmine-field-pwa
+   ```
+   `.env` 配置示例（仅填写主机名，不要带 `https://` 或子路径）：
+   ```dotenv
    REDMINE_UPSTREAM=https://redmine.example.com
    ALLOWED_REDMINE_HOSTS=redmine.example.com,pmma.example.com
-   EOF
-   docker compose up -d --build
+   CORS_ALLOWED_ORIGINS=
    ```
-   > **安全说明（公网 VPS）：**
+   > **安全与代理说明（公网 VPS）：**
    > - `ALLOWED_REDMINE_HOSTS` 留空时，容器默认**仅放行 `REDMINE_UPSTREAM` 所在主机**，访问其他未授权目标会返回 `HTTP 403`，防止成为开放代理 / SSRF 跳板。
-   > - 如需连接多台 Redmine，请将各台服务器的域名（或 `*.corp.com`、`host:port`）用英文逗号填入 `ALLOWED_REDMINE_HOSTS` 后重启容器。
+   > - 如需连接多台 Redmine，将各台服务器域名（或通配符 `*.corp.com`、`host:port`）用英文逗号填入 `ALLOWED_REDMINE_HOSTS` 后执行 `docker compose up -d --force-recreate` 生效；校验仅匹配主机名，会自动放行该主机下的任意子路径（如 `/pmma`、`/shssbr`）。启动日志打印 `[redmine-field] ALLOWED_REDMINE_HOSTS=...` 即表示生效。
    > - 仅限纯内网可信环境时，才可将 `ALLOWED_REDMINE_HOSTS=*` 放行全部目标。
    > - `CORS_ALLOWED_ORIGINS` 默认留空（仅同源 PWA 访问），避免向任意第三方站点反射带凭证的 CORS 头。
+   > - `nginx.conf` 已配置 `proxy_redirect $target_base/ /redmine-proxy/;`，可将上游返回的 `302 Location`（如非管理员账号探测 HTML 表单 `/issues/new` 触发跳转至 `/login`）重写为同源 `/redmine-proxy/`，避免浏览器跳出代理触发跨域 CORS 报错。
 
    后续更新只需执行：
    ```bash
@@ -126,10 +132,11 @@ redmine-field/
 │   ├── sqflite_sw.js             # sqflite_common_ffi_web SharedWorker 脚本
 │   └── sqlite3.wasm              # SQLite WebAssembly 二进制
 ├── build/web/                    # 预编译好的 Web Release 静态产物（已纳入 Git 跟踪）
+├── .env.example                  # Docker 部署环境变量模板（复制为 .env 使用，.env 已被 Git 忽略）
 ├── Dockerfile                    # 基于 nginx:1.27-alpine 的 PWA 镜像定义
 ├── docker-entrypoint.sh          # 动态渲染 Nginx 白名单、CORS 与 DNS 配置的启动脚本
 ├── docker-compose.yml            # PWA 容器编排配置（默认映射 8088:80）
-├── nginx.conf                    # PWA 静态托管 + X-Redmine-Target 白名单动态反代与 TLS SNI 配置
+├── nginx.conf                    # PWA 静态托管 + X-Redmine-Target 白名单动态反代、TLS SNI 与 302 重定向重写
 ├── lib/
 │   ├── main.dart                 # 应用入口与跨平台数据库工厂初始化
 │   ├── data/

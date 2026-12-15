@@ -53,3 +53,6 @@ app.*.map.json
 
 # Local downloaded release binaries
 /releases/
+
+# Local environment variables (keep .env.example tracked)
+.env

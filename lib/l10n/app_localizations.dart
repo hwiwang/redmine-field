@@ -1272,6 +1272,125 @@ class AppStrings {
       );
   String get viewOpenSourceLicenses =>
       _t(zh: '查看开源软件许可', zhHant: '查看開源軟體授權', en: 'Open Source Licenses');
+  String get infoLabelGithub =>
+      _t(zh: 'GitHub 仓库', zhHant: 'GitHub 倉庫', en: 'GitHub');
+  String get copyGithubUrlTooltip =>
+      _t(zh: '复制 GitHub 地址', zhHant: '複製 GitHub 位址', en: 'Copy GitHub URL');
+  String get copiedGithubUrlMessage => _t(
+        zh: '已复制 GitHub 仓库地址',
+        zhHant: '已複製 GitHub 倉庫位址',
+        en: 'GitHub repository URL copied',
+      );
+  String get openUrlFailedMessage => _t(
+        zh: '无法调起系统浏览器，请复制链接后手动打开',
+        zhHant: '無法開啟系統瀏覽器，請複製連結後手動開啟',
+        en: 'Could not open browser. Copy the link to open manually.',
+      );
+  String get checkForUpdates =>
+      _t(zh: '检查更新', zhHant: '檢查更新', en: 'Check for Updates');
+  String get checkingForUpdates =>
+      _t(zh: '正在检查...', zhHant: '檢查中...', en: 'Checking...');
+  String alreadyLatestVersion(String version) => _t(
+        zh: '当前已是最新版本 (v$version)',
+        zhHant: '目前已是最新版本 (v$version)',
+        en: 'You are on the latest version (v$version)',
+      );
+  String get updateCheckFailedTitle =>
+      _t(zh: '检查更新失败', zhHant: '檢查更新失敗', en: 'Update Check Failed');
+  String updateCheckFailedBody(String detail) => _t(
+        zh: '已尝试直连 GitHub 与内置加速镜像，均未获取到版本信息。\n原因：$detail\n\n您可以直接前往浏览器查看最新 Release 或复制地址。',
+        zhHant: '已嘗試直連 GitHub 與內建加速鏡像，皆無法取得版本資訊。\n原因：$detail\n\n您可直接前往瀏覽器查看最新 Release 或複製位址。',
+        en: 'Failed to reach GitHub directly and via fallback mirrors.\nDetails: $detail\n\nYou can open the Releases page in your browser or copy the link.',
+      );
+  String get updateAvailableTitle =>
+      _t(zh: '发现新版本', zhHant: '發現新版本', en: 'Update Available');
+  String updateVersionChange(String current, String latest) =>
+      'v$current → v$latest';
+  String get updateChannelRelease =>
+      _t(zh: '正式版通道', zhHant: '正式版通道', en: 'Release build');
+  String get updateChannelDebug =>
+      _t(zh: 'Debug 调试通道', zhHant: 'Debug 偵錯通道', en: 'Debug build');
+  String get updateReleaseNotesTitle =>
+      _t(zh: '更新日志', zhHant: '更新日誌', en: 'Release Notes');
+  String get updateNoReleaseNotes => _t(
+        zh: '暂无详细更新说明，可前往 GitHub Releases 页面查看完整变更。',
+        zhHant: '暫無詳細更新說明，可前往 GitHub Releases 頁面查看完整變更。',
+        en: 'No release notes provided. View full details on GitHub Releases.',
+      );
+  String updatePackageLabel(String name, String sizeText) => sizeText.isEmpty
+      ? _t(zh: '安装包：$name', zhHant: '安裝包：$name', en: 'Package: $name')
+      : _t(
+          zh: '安装包：$name（$sizeText）',
+          zhHant: '安裝包：$name（$sizeText）',
+          en: 'Package: $name ($sizeText)',
+        );
+  String get updateDownloadAndInstall =>
+      _t(zh: '立即下载并安装', zhHant: '立即下載並安裝', en: 'Download & Install');
+  String get updateDownloadingDirect =>
+      _t(zh: '正在从 GitHub 下载...', zhHant: '正在從 GitHub 下載...', en: 'Downloading from GitHub...');
+  String updateDownloadingMirror(String mirror) => _t(
+        zh: '直连受限，已自动切换镜像 ($mirror) 下载...',
+        zhHant: '直連受限，已自動切換鏡像 ($mirror) 下載...',
+        en: 'Direct failed, downloading via mirror ($mirror)...',
+      );
+  String get updateVerifyingApk => _t(
+        zh: '正在校验安装包完整性 (SHA-256)...',
+        zhHant: '正在驗證安裝包完整性 (SHA-256)...',
+        en: 'Verifying package integrity (SHA-256)...',
+      );
+  String get updateInstallingApk => _t(
+        zh: '校验通过，正在拉起系统安装器...',
+        zhHant: '驗證通過，正在啟動系統安裝程式...',
+        en: 'Verified. Launching Android installer...',
+      );
+  String get updateCancelDownload =>
+      _t(zh: '取消下载', zhHant: '取消下載', en: 'Cancel');
+  String get updateDownloadCancelled =>
+      _t(zh: '已取消下载', zhHant: '已取消下載', en: 'Download cancelled');
+  String updateDownloadFailed(String detail) => _t(
+        zh: '下载或校验失败：$detail',
+        zhHant: '下載或驗證失敗：$detail',
+        en: 'Download or verification failed: $detail',
+      );
+  String get updatePermissionTitle =>
+      _t(zh: '需要开启应用安装权限', zhHant: '需要開啟應用程式安裝權限', en: 'Install Permission Required');
+  String get updatePermissionBody => _t(
+        zh: '安装包已下载并校验通过。请在系统设置中允许「安装未知应用」，返回后点击「继续安装」即可。',
+        zhHant: '安裝包已下載並驗證通過。請在系統設定中允許「安裝未知應用程式」，返回後點擊「繼續安裝」即可。',
+        en: 'APK downloaded and verified. Allow "Install unknown apps" in system settings, then tap Continue Install.',
+      );
+  String get updateOpenPermissionSettings =>
+      _t(zh: '去开启权限', zhHant: '前往開啟權限', en: 'Open Settings');
+  String get updateContinueInstall =>
+      _t(zh: '已授权，继续安装', zhHant: '已授權，繼續安裝', en: 'Continue Install');
+  String get updateInstallLaunchFailed => _t(
+        zh: '无法拉起系统安装器，请尝试点击继续安装或在浏览器下载安装。',
+        zhHant: '無法啟動系統安裝程式，請重試或在瀏覽器下載安裝。',
+        en: 'Could not launch system installer. Please retry or download via browser.',
+      );
+  String get updateMissingDebugApkNotice => _t(
+        zh: '当前运行为 Debug 调试版，该 Release 暂未上传对应的 Debug APK（正式版与 Debug 版签名不同无法直接覆盖）。请点击下方「浏览器打开」手动查看。',
+        zhHant: '目前執行為 Debug 偵錯版，該 Release 暫未上傳對應的 Debug APK（正式版與 Debug 版簽名不同無法直接覆蓋）。請點擊下方「瀏覽器開啟」手動查看。',
+        en: 'Running Debug build, and no matching Debug APK was uploaded for this release (signatures differ from Release). Open in browser to view.',
+      );
+  String get updateIosNotice => _t(
+        zh: 'iOS 版需下载无签名 IPA 后通过 Sideloadly / AltStore 重签安装，请前往 GitHub Releases 页面获取。',
+        zhHant: 'iOS 版需下載無簽名 IPA 後透過 Sideloadly / AltStore 重簽安裝，請前往 GitHub Releases 頁面取得。',
+        en: 'iOS requires downloading the unsigned IPA and re-signing with Sideloadly / AltStore. Open GitHub Releases to download.',
+      );
+  String get updateWebNotice => _t(
+        zh: '当前为 Web 端：仓库内 build/web 已随版本同步更新，可拉取最新仓库代码或查看 GitHub Releases 发布包。',
+        zhHant: '目前為 Web 端：倉庫內 build/web 已隨版本同步更新，可拉取最新倉庫程式碼或查看 GitHub Releases 發布包。',
+        en: 'On Web: update your deployed build/web/ or view the full release assets on GitHub Releases.',
+      );
+  String get updateOpenInBrowser =>
+      _t(zh: '浏览器打开', zhHant: '瀏覽器開啟', en: 'Open in Browser');
+  String get updateCopyLink =>
+      _t(zh: '复制链接', zhHant: '複製連結', en: 'Copy Link');
+  String get updateCopiedLinkMessage =>
+      _t(zh: '已复制下载地址', zhHant: '已複製下載位址', en: 'Download link copied');
+  String get updateLater =>
+      _t(zh: '稍后再说', zhHant: '稍後再說', en: 'Later');
 
   // --- Issue Edit & Delete (Web-aligned Permissions) ---
   String get editIssueAction => _t(zh: '编辑问题', zhHant: '編輯問題', en: 'Edit Issue');
