@@ -1,0 +1,4 @@
+*
+!build/web
+!nginx.conf
+!docker-entrypoint.sh

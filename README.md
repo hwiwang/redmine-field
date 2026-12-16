@@ -48,23 +48,24 @@
 
 | 维度 | Web (PWA) 模式 | Android 模式 | iOS 模式 |
 | :--- | :--- | :--- | :--- |
-| **分发方式** | Docker + Nginx 自托管（仓库内置 `build/web`） | GitHub Releases 正式签名 `.apk` | GitHub Releases 无签名 `.ipa`（Sideloadly / AltStore 重签） |
+| **分发方式** | Docker + Nginx 自托管（GitHub Actions 自动构建并推送至 GHCR） | GitHub Releases 正式签名 `.apk` | GitHub Releases 无签名 `.ipa`（Sideloadly / AltStore 重签） |
 | **网络请求方式** | 自动路由至同源 `/redmine-proxy/` 并注入 `X-Redmine-Target` 请求头，支持多台不同 Redmine 动态转发 | `IOHttpClientAdapter` 直连目标 Redmine | `IOHttpClientAdapter` 直连目标 Redmine |
 | **自签名证书 / 内网 HTTP** | 由 Nginx 反向代理侧处理（`proxy_ssl_verify off;`） | 应用内开关控制 + `usesCleartextTraffic` | 应用内开关控制 + `NSAllowsArbitraryLoads` |
 | **本地数据库** | `sqflite_common_ffi_web`（IndexedDB + `sqflite_sw.js` + `sqlite3.wasm`） | 原生 `sqflite`（SQLite） | 原生 `sqflite`（SQLite） |
 
 ### 1. Web (PWA) 模式部署与使用
 
-仓库已将 `build/web/`（含 `sqflite_sw.js` 与 `sqlite3.wasm`）纳入 Git 版本控制，服务端无需安装 Flutter SDK 或手动拷贝构建产物。
+Web 静态产物由 GitHub Actions（`.github/workflows/publish-web-docker.yml`）自动编译并打包为多架构 Docker 镜像（`linux/amd64` / `linux/arm64`）推送至 `ghcr.io/hwiwang/redmine-field:latest`，服务端无需安装 Flutter SDK 或本地构建。
 
-1. **在 VPS / Docker 主机拉取并启动容器（公网部署必须配置目标白名单）：**
+1. **在 VPS / Docker 主机拉取镜像并启动容器（公网部署必须配置目标白名单）：**
    ```bash
    git clone <仓库地址> /opt/redmine-field
    cd /opt/redmine-field
    # 从模板复制 .env（已被 .gitignore 忽略）并按实际环境修改
    cp .env.example .env
    nano .env
-   docker compose up -d --build
+   docker compose pull
+   docker compose up -d
    docker logs --tail 20 redmine-field-pwa
    ```
    `.env` 配置示例（仅填写主机名，不要带 `https://` 或子路径）：
@@ -83,9 +84,7 @@
    后续更新只需执行：
    ```bash
    cd /opt/redmine-field
-   git pull origin main
-   docker compose down
-   docker compose build --no-cache
+   docker compose pull
    docker compose up -d --force-recreate
    ```
 2. **多台 Redmine 服务器配置方法：**
@@ -116,7 +115,8 @@
 redmine-field/
 ├── .github/workflows/
 │   ├── build-android-apk.yml     # Push 自动构建正式签名 Android APK
-│   ├── build-ios-ipa.yml         # Push 自动构建无签名 iOS IPA
+│   ├── build-ios-ipa.yml         # 手动构建无签名 iOS IPA
+│   ├── publish-web-docker.yml    # Push/Tag 自动编译 Flutter Web 并推送多架构镜像到 GHCR
 │   └── release.yml               # 推送 v* 标签自动双端打包并发布 GitHub Release
 ├── android/                      # Android 原生工程配置（Kotlin / Gradle KTS）
 │   ├── app/build.gradle.kts      # applicationId = "site.pigoc.redmineField"
@@ -131,7 +131,7 @@ redmine-field/
 │   ├── manifest.json             # PWA 清单
 │   ├── sqflite_sw.js             # sqflite_common_ffi_web SharedWorker 脚本
 │   └── sqlite3.wasm              # SQLite WebAssembly 二进制
-├── build/web/                    # 预编译好的 Web Release 静态产物（已纳入 Git 跟踪）
+├── .dockerignore                 # 精简 Docker 构建上下文（仅包含 build/web、nginx.conf 与启动脚本）
 ├── .env.example                  # Docker 部署环境变量模板（复制为 .env 使用，.env 已被 Git 忽略）
 ├── Dockerfile                    # 基于 nginx:1.27-alpine 的 PWA 镜像定义
 ├── docker-entrypoint.sh          # 动态渲染 Nginx 白名单、CORS 与 DNS 配置的启动脚本

@@ -1,8 +1,6 @@
 services:
   redmine-field-pwa:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ${REDMINE_FIELD_IMAGE:-ghcr.io/hwiwang/redmine-field:latest}
     container_name: redmine-field-pwa
     restart: unless-stopped
     ports:
