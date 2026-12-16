@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -319,42 +320,45 @@ class _HelpAboutScreenState extends State<HelpAboutScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: FilledButton.tonalIcon(
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
+                    if (!kIsWeb && !_platformLauncher.isWeb) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            textStyle: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                          visualDensity: VisualDensity.compact,
-                          textStyle: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        onPressed: _checkingUpdate ? null : _onCheckForUpdates,
-                        icon: _checkingUpdate
-                            ? const SizedBox(
-                                width: 15,
-                                height: 15,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                          onPressed:
+                              _checkingUpdate ? null : _onCheckForUpdates,
+                          icon: _checkingUpdate
+                              ? const SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.system_update_outlined,
+                                  size: 16,
                                 ),
-                              )
-                            : const Icon(
-                                Icons.system_update_outlined,
-                                size: 16,
-                              ),
-                        label: Text(
-                          _checkingUpdate
-                              ? s.checkingForUpdates
-                              : s.checkForUpdates,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          label: Text(
+                            _checkingUpdate
+                                ? s.checkingForUpdates
+                                : s.checkForUpdates,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ],

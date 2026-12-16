@@ -2662,6 +2662,36 @@ void main() {
       ['/tmp/updates/redmine-field-v1.0.9-android.apk'],
     );
   });
+
+  testWidgets('HelpAboutScreen hides Check for Updates button on Web', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppStrings.localizationsDelegates,
+        supportedLocales: kSupportedAppLocales,
+        home: HelpAboutScreen(
+          platformLauncher: _FakePlatformLauncher(isWeb: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('查看开源软件许可'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('查看开源软件许可'), findsOneWidget);
+    expect(find.text('检查更新'), findsNothing);
+  });
 }
 
 class _FakePlatformLauncher implements PlatformLauncher {
@@ -2670,7 +2700,7 @@ class _FakePlatformLauncher implements PlatformLauncher {
   @override
   bool get isIOS => false;
   @override
-  bool get isWeb => false;
+  final bool isWeb;
 
   final bool canInstall;
   final List<String> openedUrls = [];
@@ -2678,6 +2708,7 @@ class _FakePlatformLauncher implements PlatformLauncher {
 
   _FakePlatformLauncher({
     this.isAndroid = false,
+    this.isWeb = false,
     this.canInstall = true,
   });
 
