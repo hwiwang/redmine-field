@@ -857,6 +857,47 @@ class RedmineIssue {
       RegExp(r'completed|closed|已关闭|已完成', caseSensitive: false)
           .hasMatch(status.name);
 
+  /// Latest activity timestamp among [updatedOn], [attachments]' `createdOn`,
+  /// and [journals]' `createdOn`. Guards against Redmine instances that do not
+  /// refresh `issues.updated_on` when only attachments are appended.
+  String get effectiveUpdatedOn {
+    var bestRaw = updatedOn.trim();
+    DateTime? bestDt =
+        bestRaw.isNotEmpty ? DateTime.tryParse(bestRaw)?.toUtc() : null;
+
+    void consider(String raw) {
+      final candidate = raw.trim();
+      if (candidate.isEmpty) return;
+      final dt = DateTime.tryParse(candidate)?.toUtc();
+      if (bestRaw.isEmpty) {
+        bestRaw = candidate;
+        bestDt = dt;
+        return;
+      }
+      if (dt != null && bestDt != null) {
+        if (dt.isAfter(bestDt!)) {
+          bestRaw = candidate;
+          bestDt = dt;
+        }
+      } else if (dt != null && bestDt == null) {
+        bestRaw = candidate;
+        bestDt = dt;
+      } else if (dt == null &&
+          bestDt == null &&
+          candidate.compareTo(bestRaw) > 0) {
+        bestRaw = candidate;
+      }
+    }
+
+    for (final att in attachments) {
+      consider(att.createdOn);
+    }
+    for (final j in journals) {
+      consider(j.createdOn);
+    }
+    return bestRaw;
+  }
+
   factory RedmineIssue.fromJson(Map<String, dynamic> json) {
     return RedmineIssue(
       id: (json['id'] as num?)?.toInt() ?? 0,
@@ -1076,7 +1117,7 @@ List<RedmineIssue> sortIssuesLocally(
         cmp = a.id.compareTo(b.id);
         return sortDescending ? -cmp : cmp;
       case IssueSortField.updatedOn:
-        cmp = compareDates(a.updatedOn, b.updatedOn);
+        cmp = compareDates(a.effectiveUpdatedOn, b.effectiveUpdatedOn);
         break;
       case IssueSortField.createdOn:
         cmp = compareDates(a.createdOn, b.createdOn);

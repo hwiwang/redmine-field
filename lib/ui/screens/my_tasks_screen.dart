@@ -829,10 +829,10 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
                   if (issue.dueDate.isNotEmpty)
                     _TaskPill(s.myTasksDueDateChip(issue.dueDate)),
                   if (_sortField == IssueSortField.updatedOn &&
-                      issue.updatedOn.trim().isNotEmpty)
+                      issue.effectiveUpdatedOn.isNotEmpty)
                     _TaskPill(
                       s.issueUpdatedAtChip(
-                        formatLocalJournalTime(issue.updatedOn),
+                        formatLocalJournalTime(issue.effectiveUpdatedOn),
                       ),
                     ),
                   if (_sortField == IssueSortField.createdOn &&

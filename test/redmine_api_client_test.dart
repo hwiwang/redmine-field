@@ -1626,4 +1626,76 @@ void main() {
       [1031, 1026, 1027, 1029],
     );
   });
+
+  test('RedmineIssue.effectiveUpdatedOn and sortIssuesLocally consider latest attachment and journal timestamps', () {
+    const issue1031 = RedmineIssue(
+      id: 1031,
+      project: RedmineIdName(id: 2, name: 'HSE Finding'),
+      tracker: RedmineIdName(id: 1, name: 'Finding'),
+      status: RedmineStatus(id: 1, name: 'New'),
+      priority: RedmineIdName(id: 2, name: 'D'),
+      author: RedmineIdName(id: 1, name: 'A'),
+      subject: '成品仓库西侧卫生垃圾清理',
+      updatedOn: '2026-12-17T02:13:00Z',
+    );
+    const issue1027 = RedmineIssue(
+      id: 1027,
+      project: RedmineIdName(id: 2, name: 'HSE Finding'),
+      tracker: RedmineIdName(id: 1, name: 'Finding'),
+      status: RedmineStatus(id: 1, name: 'New'),
+      priority: RedmineIdName(id: 2, name: 'D'),
+      author: RedmineIdName(id: 1, name: 'A'),
+      subject: '冷冻区内垃圾清理',
+      updatedOn: '2026-12-17T01:33:00Z',
+      attachments: [
+        RedmineAttachment(
+          id: 1,
+          filename: 'as_found.jpg',
+          createdOn: '2026-12-17T01:33:00Z',
+        ),
+        RedmineAttachment(
+          id: 2,
+          filename: 'photo_later.jpg',
+          createdOn: '2026-12-17T07:35:00Z',
+        ),
+      ],
+    );
+    const issueWithJournal = RedmineIssue(
+      id: 1026,
+      project: RedmineIdName(id: 2, name: 'HSE Finding'),
+      tracker: RedmineIdName(id: 1, name: 'Finding'),
+      status: RedmineStatus(id: 1, name: 'New'),
+      priority: RedmineIdName(id: 2, name: 'D'),
+      author: RedmineIdName(id: 1, name: 'A'),
+      subject: '纯化区东侧垃圾清理',
+      updatedOn: '2026-12-17T00:42:00Z',
+      journals: [
+        RedmineJournal(
+          id: 10,
+          createdOn: '2026-12-17T08:00:00Z',
+        ),
+      ],
+    );
+
+    expect(issue1031.effectiveUpdatedOn, '2026-12-17T02:13:00Z');
+    expect(issue1027.effectiveUpdatedOn, '2026-12-17T07:35:00Z');
+    expect(issueWithJournal.effectiveUpdatedOn, '2026-12-17T08:00:00Z');
+
+    expect(
+      sortIssuesLocally(
+        [issue1031, issue1027, issueWithJournal],
+        sortField: IssueSortField.updatedOn,
+        sortDescending: true,
+      ).map((e) => e.id).toList(),
+      [1026, 1027, 1031],
+    );
+    expect(
+      sortIssuesLocally(
+        [issue1031, issue1027],
+        sortField: IssueSortField.updatedOn,
+        sortDescending: true,
+      ).map((e) => e.id).toList(),
+      [1027, 1031],
+    );
+  });
 }

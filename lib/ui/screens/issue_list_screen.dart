@@ -993,8 +993,10 @@ class _IssueListScreenState extends ConsumerState<IssueListScreen> {
               .take(3)
               .toList();
           final String? sortTimeChip = switch (_filter.sortField) {
-            IssueSortField.updatedOn when issue.updatedOn.trim().isNotEmpty =>
-              s.issueUpdatedAtChip(formatLocalJournalTime(issue.updatedOn)),
+            IssueSortField.updatedOn when issue.effectiveUpdatedOn.isNotEmpty =>
+              s.issueUpdatedAtChip(
+                formatLocalJournalTime(issue.effectiveUpdatedOn),
+              ),
             IssueSortField.createdOn when issue.createdOn.trim().isNotEmpty =>
               s.issueCreatedAtChip(formatLocalJournalTime(issue.createdOn)),
             IssueSortField.dueDate when issue.dueDate.trim().isNotEmpty =>
