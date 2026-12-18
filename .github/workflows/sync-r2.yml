@@ -1,25 +1,47 @@
 name: Sync APK to Cloudflare R2
 
 on:
-  release:
-    types: [published]
+  workflow_run:
+    workflows: ["Release Android Artifacts (APK)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.5)'
+        required: true
+        type: string
 
 jobs:
   upload-to-r2:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     steps:
-      - name: Download APK from GitHub Release
+      - name: Download release APK from GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
+          TAG="$INPUT_TAG"
+          if [ -z "$TAG" ]; then
+            if [[ "$RUN_HEAD_BRANCH" == v* ]]; then
+              TAG="$RUN_HEAD_BRANCH"
+            else
+              TAG=$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName)
+            fi
+          fi
+          echo "Resolved release tag: $TAG"
           mkdir -p dist
-          gh release download "${{ github.event.release.tag_name }}" --repo "${{ github.repository }}" --pattern "*.apk" --dir dist
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern "*-android.apk" \
+            --dir dist
           ls -la dist
 
-      - name: Upload APK to Cloudflare R2
+      - name: Upload release APK to Cloudflare R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -27,8 +49,13 @@ jobs:
           R2_ENDPOINT: https://8ec871d1701884655267f11f87d02798.r2.cloudflarestorage.com
           BUCKET_NAME: redmine-field-app
         run: |
-          APK_FILE=$(ls dist/*.apk | head -n 1)
+          APK_FILE=$(find dist -maxdepth 1 -type f -name '*-android.apk' ! -name '*-debug.apk' | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            echo "Error: Release APK (*-android.apk) not found in dist/"
+            exit 1
+          fi
           FILE_NAME=$(basename "$APK_FILE")
+          echo "Uploading $FILE_NAME to Cloudflare R2..."
 
           # 1. 上传带原始文件名的版本（存档用）
           aws s3 cp "$APK_FILE" "s3://$BUCKET_NAME/releases/$FILE_NAME" \
