@@ -456,7 +456,7 @@ void main() {
     expect(find.text('开发者信息'), findsOneWidget);
     expect(find.text('wanghui@ctci.com'), findsOneWidget);
     expect(find.text(kGithubRepoUrl), findsOneWidget);
-    expect(find.text('v1.0.4 (Build 5)'), findsOneWidget);
+    expect(find.text('v1.0.5 (Build 6)'), findsOneWidget);
     expect(find.text('隐私与数据安全声明'), findsOneWidget);
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('查看开源软件许可'), findsOneWidget);
