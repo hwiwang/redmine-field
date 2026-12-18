@@ -1296,7 +1296,7 @@ void main() {
         recordedSorts.add(sort);
         recordedOffsets.add(offset);
 
-        final ordered = sort.endsWith(':asc')
+        final ordered = !sort.endsWith(':desc')
             ? all27.reversed.toList()
             : List<Map<String, dynamic>>.from(all27);
         final slice = offset >= ordered.length
@@ -1364,7 +1364,7 @@ void main() {
       searchScanBatchSize: 10,
       maxSearchScanBatches: 2,
     );
-    expect(recordedSorts.last, 'due_date:asc');
+    expect(recordedSorts.last, 'due_date');
     expect(recordedOffsets, [0, 10]);
     expect(page1.nextServerOffset, 20);
     expect(page1.hasMore, isTrue);
@@ -1489,6 +1489,141 @@ void main() {
         isWeb: true,
       ),
       '/attachments/download/12/Screenshot%202026-12-11%20112852.png',
+    );
+  });
+
+  test('IssueFilter.sortParam follows Redmine REST spec (no :asc suffix)', () {
+    expect(
+      const IssueFilter(
+        sortField: IssueSortField.updatedOn,
+        sortDescending: true,
+      ).sortParam,
+      'updated_on:desc',
+    );
+    expect(
+      const IssueFilter(
+        sortField: IssueSortField.updatedOn,
+        sortDescending: false,
+      ).sortParam,
+      'updated_on',
+    );
+    expect(
+      const IssueFilter(
+        sortField: IssueSortField.id,
+        sortDescending: false,
+      ).sortParam,
+      'id',
+    );
+  });
+
+  test('sortIssuesLocally sorts by updatedOn, createdOn, dueDate (empty last), priority, and id', () {
+    RedmineIssue makeIssue(
+      int id, {
+      String updatedOn = '',
+      String createdOn = '',
+      String dueDate = '',
+      int priorityId = 1,
+    }) {
+      return RedmineIssue(
+        id: id,
+        project: const RedmineIdName(id: 1, name: 'P'),
+        tracker: const RedmineIdName(id: 1, name: 'T'),
+        status: const RedmineStatus(id: 1, name: 'New'),
+        priority: RedmineIdName(id: priorityId, name: 'P$priorityId'),
+        author: const RedmineIdName(id: 1, name: 'A'),
+        subject: 'Issue #$id',
+        updatedOn: updatedOn,
+        createdOn: createdOn,
+        dueDate: dueDate,
+      );
+    }
+
+    final issues = [
+      makeIssue(
+        1031,
+        updatedOn: '2026-12-17T08:00:00Z',
+        createdOn: '2026-12-17T08:00:00Z',
+        dueDate: '2026-12-20',
+        priorityId: 10,
+      ),
+      makeIssue(
+        1029,
+        updatedOn: '2026-12-17T07:00:00Z',
+        createdOn: '2026-12-17T07:00:00Z',
+        dueDate: '',
+        priorityId: 30,
+      ),
+      makeIssue(
+        1027,
+        updatedOn: '2026-12-17T15:35:00Z',
+        createdOn: '2026-12-17T06:00:00Z',
+        dueDate: '2026-12-18',
+        priorityId: 20,
+      ),
+      makeIssue(
+        1026,
+        updatedOn: '2026-12-17T05:00:00Z',
+        createdOn: '2026-12-17T05:00:00Z',
+        dueDate: '2026-12-19',
+        priorityId: 10,
+      ),
+    ];
+
+    expect(
+      sortIssuesLocally(
+        issues,
+        sortField: IssueSortField.updatedOn,
+        sortDescending: true,
+      ).map((e) => e.id).toList(),
+      [1027, 1031, 1029, 1026],
+    );
+    expect(
+      sortIssuesLocally(
+        issues,
+        sortField: IssueSortField.updatedOn,
+        sortDescending: false,
+      ).map((e) => e.id).toList(),
+      [1026, 1029, 1031, 1027],
+    );
+    expect(
+      sortIssuesLocally(
+        issues,
+        sortField: IssueSortField.createdOn,
+        sortDescending: false,
+      ).map((e) => e.id).toList(),
+      [1026, 1027, 1029, 1031],
+    );
+    // Empty dueDate stays at the end in both asc and desc
+    expect(
+      sortIssuesLocally(
+        issues,
+        sortField: IssueSortField.dueDate,
+        sortDescending: false,
+      ).map((e) => e.id).toList(),
+      [1027, 1026, 1031, 1029],
+    );
+    expect(
+      sortIssuesLocally(
+        issues,
+        sortField: IssueSortField.dueDate,
+        sortDescending: true,
+      ).map((e) => e.id).toList(),
+      [1031, 1026, 1027, 1029],
+    );
+    // Priority uses metadata priority order when provided
+    const metaPriorities = [
+      RedminePriority(id: 30, name: 'Low'),
+      RedminePriority(id: 20, name: 'Normal'),
+      RedminePriority(id: 10, name: 'High'),
+    ];
+    expect(
+      sortIssuesLocally(
+        issues,
+        sortField: IssueSortField.priority,
+        sortDescending: true,
+        priorities: metaPriorities,
+      ).map((e) => e.id).toList(),
+      [1031, 1026, 1027, 1029],
     );
   });
 }

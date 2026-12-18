@@ -1369,6 +1369,150 @@ void main() {
   });
 
   testWidgets(
+      'MyTasksScreen applies local sort fallback and displays updated time chip when server ignores sort',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final db = _InMemoryAppDatabase();
+    const server = ServerConnection(
+      id: 's-mytasks-sort',
+      name: 'Test',
+      baseUrl: 'https://example.test',
+      apiKey: 'secret',
+    );
+    const metaWithUser = RedmineMetadata(
+      user: RedmineUser(id: 18, login: 'bob', name: 'Bob'),
+      projects: [
+        RedmineProject(
+          id: 2,
+          identifier: 'hse',
+          name: 'HSE Finding',
+          trackers: [RedmineIdName(id: 1, name: 'Finding')],
+        ),
+      ],
+      trackers: [RedmineTracker(id: 1, name: 'Finding')],
+      statuses: [RedmineStatus(id: 1, name: 'New')],
+      priorities: [RedminePriority(id: 2, name: 'D', isDefault: true)],
+      customFields: [],
+    );
+
+    final recordedSorts = <String>[];
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    dio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path == '/issues.json') {
+        final limit = (opts.queryParameters['limit'] as num?)?.toInt() ?? 25;
+        if (limit == 1) {
+          return ResponseBody.fromString(
+            jsonEncode({'issues': [], 'total_count': 3}),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        }
+        recordedSorts.add(opts.queryParameters['sort']?.toString() ?? '');
+        // Simulate a server that ignores `sort` and always returns #1031, #1027, #1026
+        return ResponseBody.fromString(
+          jsonEncode({
+            'issues': [
+              {
+                'id': 1031,
+                'project': {'id': 2, 'name': 'HSE Finding'},
+                'tracker': {'id': 1, 'name': 'Finding'},
+                'status': {'id': 1, 'name': 'New'},
+                'priority': {'id': 2, 'name': 'D'},
+                'author': {'id': 18, 'name': 'Bob'},
+                'subject': '成品仓库西侧卫生垃圾清理',
+                'created_on': '2026-12-17T08:00:00Z',
+                'updated_on': '2026-12-17T08:00:00Z',
+                'custom_fields': [],
+                'attachments': [],
+              },
+              {
+                'id': 1027,
+                'project': {'id': 2, 'name': 'HSE Finding'},
+                'tracker': {'id': 1, 'name': 'Finding'},
+                'status': {'id': 1, 'name': 'New'},
+                'priority': {'id': 2, 'name': 'D'},
+                'author': {'id': 18, 'name': 'Bob'},
+                'subject': '冷冻区内垃圾清理',
+                'created_on': '2026-12-17T06:00:00Z',
+                'updated_on': '2026-12-17T15:35:00Z',
+                'custom_fields': [],
+                'attachments': [],
+              },
+              {
+                'id': 1026,
+                'project': {'id': 2, 'name': 'HSE Finding'},
+                'tracker': {'id': 1, 'name': 'Finding'},
+                'status': {'id': 1, 'name': 'New'},
+                'priority': {'id': 2, 'name': 'D'},
+                'author': {'id': 18, 'name': 'Bob'},
+                'subject': '纯化区东侧垃圾清理',
+                'created_on': '2026-12-17T05:00:00Z',
+                'updated_on': '2026-12-17T05:00:00Z',
+                'custom_fields': [],
+                'attachments': [],
+              },
+            ],
+            'total_count': 3,
+            'offset': 0,
+            'limit': 25,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(
+            RedmineApiClient(server, dioOverride: dio),
+          ),
+        ],
+        child: const MaterialApp(
+          home: MyTasksScreen(metadata: metaWithUser),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Switch sort field to updatedOn (desc) -> #1027 moves to top and shows 更新: chip
+    await tester.tap(find.byKey(const ValueKey('my_tasks_sort_field_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('更新时间').last);
+    await tester.pumpAndSettle();
+
+    expect(recordedSorts.last, 'updated_on:desc');
+    expect(find.textContaining('更新: '), findsNWidgets(3));
+    expect(
+      tester.getTopLeft(find.text('#1027')).dy,
+      lessThan(tester.getTopLeft(find.text('#1031')).dy),
+    );
+
+    // Toggle to ascending -> sends `updated_on` (no :asc) and #1026 moves above #1027
+    await tester.tap(find.byKey(const ValueKey('my_tasks_sort_dir_btn')));
+    await tester.pumpAndSettle();
+
+    expect(recordedSorts.last, 'updated_on');
+    expect(
+      tester.getTopLeft(find.text('#1026')).dy,
+      lessThan(tester.getTopLeft(find.text('#1027')).dy),
+    );
+  });
+
+  testWidgets(
       'IssueDetailScreen hides edit/delete/close when web permissions are read-only and supports edit & delete when authorized at 360x780',
       (tester) async {
     tester.view.physicalSize = const Size(360, 780);
@@ -1730,7 +1874,7 @@ void main() {
         final limit = (opts.queryParameters['limit'] as num?)?.toInt() ?? 25;
         requestedSorts.add(sort);
 
-        final ordered = sort.endsWith(':asc')
+        final ordered = !sort.endsWith(':desc')
             ? allIssues.reversed.toList()
             : List<Map<String, dynamic>>.from(allIssues);
         final slice = offset >= ordered.length
@@ -1792,7 +1936,7 @@ void main() {
     // Toggle sort direction to Ascending WHILE filtered -> #973 comes before #1009
     await tester.tap(find.byKey(const ValueKey('issue_list_sort_dir_btn')));
     await tester.pumpAndSettle();
-    expect(requestedSorts.last, 'id:asc');
+    expect(requestedSorts.last, 'id');
     expect(find.text('升序'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('#973')).dy,

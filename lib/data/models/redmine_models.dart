@@ -989,7 +989,7 @@ class IssueFilter {
   });
 
   String get sortParam =>
-      '${sortField.apiKey}:${sortDescending ? 'desc' : 'asc'}';
+      sortDescending ? '${sortField.apiKey}:desc' : sortField.apiKey;
 
   bool get hasSearchQuery => searchQuery.trim().isNotEmpty;
 
@@ -1036,6 +1036,66 @@ class IssueFilter {
       sortDescending: sortDescending ?? this.sortDescending,
     );
   }
+}
+
+/// Client-side fallback sorting for a complete single-page/fully-loaded list of
+/// issues, guarding against Redmine instances or plugins that ignore REST `sort`.
+List<RedmineIssue> sortIssuesLocally(
+  List<RedmineIssue> issues, {
+  required IssueSortField sortField,
+  required bool sortDescending,
+  List<RedminePriority> priorities = const [],
+}) {
+  if (issues.length <= 1) return List<RedmineIssue>.from(issues);
+
+  final priorityRank = <int, int>{};
+  for (var i = 0; i < priorities.length; i++) {
+    priorityRank[priorities[i].id] = i;
+  }
+
+  int compareDates(String rawA, String rawB) {
+    final a = rawA.trim();
+    final b = rawB.trim();
+    if (a.isEmpty && b.isEmpty) return 0;
+    // Always keep missing dates at the end regardless of sort direction.
+    if (a.isEmpty) return 1;
+    if (b.isEmpty) return -1;
+    final dtA = DateTime.tryParse(a);
+    final dtB = DateTime.tryParse(b);
+    final baseCmp = (dtA != null && dtB != null)
+        ? dtA.toUtc().compareTo(dtB.toUtc())
+        : a.compareTo(b);
+    return sortDescending ? -baseCmp : baseCmp;
+  }
+
+  final sorted = List<RedmineIssue>.from(issues);
+  sorted.sort((a, b) {
+    int cmp;
+    switch (sortField) {
+      case IssueSortField.id:
+        cmp = a.id.compareTo(b.id);
+        return sortDescending ? -cmp : cmp;
+      case IssueSortField.updatedOn:
+        cmp = compareDates(a.updatedOn, b.updatedOn);
+        break;
+      case IssueSortField.createdOn:
+        cmp = compareDates(a.createdOn, b.createdOn);
+        break;
+      case IssueSortField.dueDate:
+        cmp = compareDates(a.dueDate, b.dueDate);
+        break;
+      case IssueSortField.priority:
+        final rankA = priorityRank[a.priority.id] ?? a.priority.id;
+        final rankB = priorityRank[b.priority.id] ?? b.priority.id;
+        final baseCmp = rankA.compareTo(rankB);
+        cmp = sortDescending ? -baseCmp : baseCmp;
+        break;
+    }
+    if (cmp != 0) return cmp;
+    final idCmp = a.id.compareTo(b.id);
+    return sortDescending ? -idCmp : idCmp;
+  });
+  return sorted;
 }
 
 class MyIssuesSummary {

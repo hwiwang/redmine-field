@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models/redmine_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/app_providers.dart';
+import '../../utils/journal_formatter.dart';
 import '../../utils/redmine_validation_helper.dart';
 import 'close_issue_sheet.dart';
 import 'issue_detail_screen.dart';
@@ -141,17 +142,25 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
     try {
       final page = await client.fetchIssues(filter, offset: offset, limit: 25);
       if (!mounted || currentEpoch != _loadEpoch) return;
-      final List<RedmineIssue> merged;
+      final List<RedmineIssue> rawMerged;
       if (reset) {
-        merged = page.issues;
+        rawMerged = page.issues;
       } else {
         final existingIds = _issues.map((i) => i.id).toSet();
-        merged = [
+        rawMerged = [
           ..._issues,
           for (final item in page.issues)
             if (existingIds.add(item.id)) item,
         ];
       }
+      final merged = !page.hasMore
+          ? sortIssuesLocally(
+              rawMerged,
+              sortField: _sortField,
+              sortDescending: _sortDescending,
+              priorities: _effectiveMetadata()?.priorities ?? const [],
+            )
+          : rawMerged;
       if (reset && server != null && isDefaultSort) {
         await ref
             .read(appDatabaseProvider)
@@ -819,6 +828,20 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
                     _TaskPill(s.myTasksAssigneeChip(issue.assignedTo!.name)),
                   if (issue.dueDate.isNotEmpty)
                     _TaskPill(s.myTasksDueDateChip(issue.dueDate)),
+                  if (_sortField == IssueSortField.updatedOn &&
+                      issue.updatedOn.trim().isNotEmpty)
+                    _TaskPill(
+                      s.issueUpdatedAtChip(
+                        formatLocalJournalTime(issue.updatedOn),
+                      ),
+                    ),
+                  if (_sortField == IssueSortField.createdOn &&
+                      issue.createdOn.trim().isNotEmpty)
+                    _TaskPill(
+                      s.issueCreatedAtChip(
+                        formatLocalJournalTime(issue.createdOn),
+                      ),
+                    ),
                   for (final cf in displayCfs)
                     _TaskPill('${cf.name}: ${cf.value}'),
                   if (hasAsFound)

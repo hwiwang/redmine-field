@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models/redmine_models.dart';
 import '../../l10n/app_localizations.dart';
 import '../../providers/app_providers.dart';
+import '../../utils/journal_formatter.dart';
 import '../../utils/redmine_validation_helper.dart';
 import '../widgets/searchable_picker_sheet.dart';
 import 'close_issue_sheet.dart';
@@ -73,17 +74,27 @@ class _IssueListScreenState extends ConsumerState<IssueListScreen> {
           await client.fetchIssues(activeFilter, offset: offset, limit: 25);
       if (!mounted || epoch != _loadEpoch) return;
 
-      final List<RedmineIssue> merged;
+      final List<RedmineIssue> rawMerged;
       if (reset) {
-        merged = page.issues;
+        rawMerged = page.issues;
       } else {
         final existingIds = _issues.map((i) => i.id).toSet();
-        merged = [
+        rawMerged = [
           ..._issues,
           for (final item in page.issues)
             if (existingIds.add(item.id)) item,
         ];
       }
+      final priorities =
+          ref.read(metadataProvider).valueOrNull?.priorities ?? const [];
+      final merged = !page.hasMore
+          ? sortIssuesLocally(
+              rawMerged,
+              sortField: activeFilter.sortField,
+              sortDescending: activeFilter.sortDescending,
+              priorities: priorities,
+            )
+          : rawMerged;
 
       if (reset && isDefaultCacheable) {
         await ref
@@ -981,6 +992,15 @@ class _IssueListScreenState extends ConsumerState<IssueListScreen> {
               .where((c) => !attIds.contains(c.id) && c.value.isNotEmpty)
               .take(3)
               .toList();
+          final String? sortTimeChip = switch (_filter.sortField) {
+            IssueSortField.updatedOn when issue.updatedOn.trim().isNotEmpty =>
+              s.issueUpdatedAtChip(formatLocalJournalTime(issue.updatedOn)),
+            IssueSortField.createdOn when issue.createdOn.trim().isNotEmpty =>
+              s.issueCreatedAtChip(formatLocalJournalTime(issue.createdOn)),
+            IssueSortField.dueDate when issue.dueDate.trim().isNotEmpty =>
+              s.myTasksDueDateChip(issue.dueDate),
+            _ => null,
+          };
 
           return Card(
             child: InkWell(
@@ -1061,6 +1081,7 @@ class _IssueListScreenState extends ConsumerState<IssueListScreen> {
                       ),
                     ),
                     if (displayCfs.isNotEmpty ||
+                        sortTimeChip != null ||
                         hasAsFound ||
                         hasClosed ||
                         hasRegularImages) ...[
@@ -1069,6 +1090,7 @@ class _IssueListScreenState extends ConsumerState<IssueListScreen> {
                         spacing: 6,
                         runSpacing: 4,
                         children: [
+                          if (sortTimeChip != null) _CfPill(sortTimeChip),
                           for (final cf in displayCfs)
                             _CfPill('${cf.name}: ${cf.value}'),
                           if (hasAsFound)

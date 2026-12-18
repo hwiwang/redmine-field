@@ -972,6 +972,16 @@ class AppStrings {
         zhHant: '計畫: $date',
         en: 'Due: $date',
       );
+  String issueUpdatedAtChip(String time) => _t(
+        zh: '更新: $time',
+        zhHant: '更新: $time',
+        en: 'Updated: $time',
+      );
+  String issueCreatedAtChip(String time) => _t(
+        zh: '创建: $time',
+        zhHant: '建立: $time',
+        en: 'Created: $time',
+      );
   String myTasksAssigneeChip(String name) => _t(
         zh: '指派: $name',
         zhHant: '指派: $name',
