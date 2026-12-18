@@ -1046,6 +1046,17 @@ void main() {
         formatLocalDateOnly('2026-12-13T14:51:00Z'),
       ),
     );
+    expect(formatLocalDateTimeOrDate('2026-12-27'), '2026-12-27');
+    expect(formatLocalDateTimeOrDate(''), '-');
+    expect(formatLocalDateTimeOrDate('   '), '-');
+    expect(
+      formatLocalDateTimeOrDate('2026-12-13T14:51:00Z'),
+      matches(RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$')),
+    );
+    expect(
+      formatLocalDateTimeOrDate('2026-12-27T08:30:00Z'),
+      matches(RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$')),
+    );
   });
 
   test('RedmineFormSchemaParser.parseIssuePagePermissions mirrors web edit/delete/notes and avoids attachment icon-del false positives', () {

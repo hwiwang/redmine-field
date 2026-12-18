@@ -25,6 +25,7 @@ import 'package:redmine_field/ui/screens/my_tasks_screen.dart';
 import 'package:redmine_field/ui/screens/outbox_screen.dart';
 import 'package:redmine_field/ui/screens/servers_screen.dart';
 import 'package:redmine_field/ui/screens/settings_screen.dart';
+import 'package:redmine_field/utils/journal_formatter.dart';
 import 'package:redmine_field/utils/redmine_validation_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -456,7 +457,7 @@ void main() {
     expect(find.text('开发者信息'), findsOneWidget);
     expect(find.text('wanghui@ctci.com'), findsOneWidget);
     expect(find.text(kGithubRepoUrl), findsOneWidget);
-    expect(find.text('v1.0.7 (Build 8)'), findsOneWidget);
+    expect(find.text('v1.0.8 (Build 9)'), findsOneWidget);
     expect(find.text('隐私与数据安全声明'), findsOneWidget);
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('查看开源软件许可'), findsOneWidget);
@@ -1657,13 +1658,25 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Every issue card displays 创建, 计划 (or '-' when missing), and 更新 together
-    expect(find.text('创建: 2026-12-13'), findsOneWidget);
+    // Every issue card displays 创建, 计划 (date-only or '-' when missing), and 更新 together
+    expect(
+      find.text('创建: ${formatLocalDateTimeOrDate('2026-12-13T04:00:00Z')}'),
+      findsOneWidget,
+    );
     expect(find.text('计划: 2026-12-27'), findsOneWidget);
-    expect(find.text('更新: 2026-12-15'), findsOneWidget);
-    expect(find.text('创建: 2026-12-01'), findsOneWidget);
+    expect(
+      find.text('更新: ${formatLocalDateTimeOrDate('2026-12-15T06:00:00Z')}'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('创建: ${formatLocalDateTimeOrDate('2026-12-01T04:00:00Z')}'),
+      findsOneWidget,
+    );
     expect(find.text('计划: -'), findsOneWidget);
-    expect(find.text('更新: 2026-12-16'), findsOneWidget);
+    expect(
+      find.text('更新: ${formatLocalDateTimeOrDate('2026-12-16T06:00:00Z')}'),
+      findsOneWidget,
+    );
     expect(find.text('被指派的问题 · 打开（共 2 条）'), findsOneWidget);
 
     expect(find.text('时间筛选: 更新日期'), findsOneWidget);

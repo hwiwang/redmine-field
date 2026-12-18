@@ -936,16 +936,20 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
         runSpacing: 2,
         children: [
           Text(
-            s.myTasksCreatedDateChip(formatLocalDateOnly(issue.createdOn)),
+            s.myTasksCreatedDateChip(
+              formatLocalDateTimeOrDate(issue.createdOn),
+            ),
             style: styleFor(highlightCreated),
           ),
           Text(
-            s.myTasksDueDateChip(formatLocalDateOnly(issue.dueDate)),
+            s.myTasksDueDateChip(
+              formatLocalDateTimeOrDate(issue.dueDate),
+            ),
             style: styleFor(highlightDue),
           ),
           Text(
             s.myTasksUpdatedDateChip(
-              formatLocalDateOnly(issue.effectiveUpdatedOn),
+              formatLocalDateTimeOrDate(issue.effectiveUpdatedOn),
             ),
             style: styleFor(highlightUpdated),
           ),
