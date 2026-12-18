@@ -987,6 +987,50 @@ class AppStrings {
         zhHant: '指派: $name',
         en: 'Assignee: $name',
       );
+  String myTasksDateFilterPrefix(String fieldLabel) => _t(
+        zh: '时间筛选: $fieldLabel',
+        zhHant: '時間篩選: $fieldLabel',
+        en: 'Date: $fieldLabel',
+      );
+  String myTasksDateFieldLabel(IssueDateFilterField field) {
+    switch (field) {
+      case IssueDateFilterField.createdOn:
+        return _t(zh: '创建日期', zhHant: '建立日期', en: 'Created');
+      case IssueDateFilterField.updatedOn:
+        return _t(zh: '更新日期', zhHant: '更新日期', en: 'Updated');
+      case IssueDateFilterField.dueDate:
+        return _t(zh: '计划日期', zhHant: '計畫日期', en: 'Due Date');
+    }
+  }
+  String get myTasksDatePresetAll => _t(zh: '全部', zhHant: '全部', en: 'All');
+  String get myTasksDatePreset7d =>
+      _t(zh: '近7天', zhHant: '近7天', en: 'Last 7d');
+  String get myTasksDatePreset30d =>
+      _t(zh: '近30天', zhHant: '近30天', en: 'Last 30d');
+  String get myTasksDatePresetThisMonth =>
+      _t(zh: '本月', zhHant: '本月', en: 'This Month');
+  String get myTasksDatePresetCustom =>
+      _t(zh: '自定义', zhHant: '自訂', en: 'Custom');
+  String get myTasksDateRangeClearTooltip => _t(
+        zh: '清除时间段筛选',
+        zhHant: '清除時間區間篩選',
+        en: 'Clear date filter',
+      );
+  String get myTasksDatePickerHelp => _t(
+        zh: '选择筛选起止日期',
+        zhHant: '選擇篩選起止日期',
+        en: 'Select date range',
+      );
+  String myTasksCreatedDateChip(String date) => _t(
+        zh: '创建: $date',
+        zhHant: '建立: $date',
+        en: 'Created: $date',
+      );
+  String myTasksUpdatedDateChip(String date) => _t(
+        zh: '更新: $date',
+        zhHant: '更新: $date',
+        en: 'Updated: $date',
+      );
   String get refresh => _t(zh: '刷新', zhHant: '重新整理', en: 'Refresh');
   String loadFailed(String err) =>
       _t(zh: '加载失败：$err', zhHant: '載入失敗：$err', en: 'Load failed: $err');

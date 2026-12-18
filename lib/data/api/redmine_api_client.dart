@@ -508,6 +508,9 @@ class RedmineApiClient {
         baseQp[key] = trimmed;
       }
     });
+    if (filter.hasDateRangeFilter) {
+      baseQp[filter.dateFilterField!.apiKey] = filter.dateRangeQueryValue!;
+    }
 
     final path = filter.projectId != null
         ? '/projects/${filter.projectId}/issues.json'
@@ -618,6 +621,9 @@ class RedmineApiClient {
   Future<MyIssuesSummary> fetchMyIssuesSummary({
     int? projectId,
     int? currentUserId,
+    IssueDateFilterField? dateFilterField,
+    String? dateFrom,
+    String? dateTo,
   }) async {
     var resolvedUid = (currentUserId != null && currentUserId > 0)
         ? currentUserId
@@ -640,15 +646,20 @@ class RedmineApiClient {
     final userParam = resolvedUid != null ? '$resolvedUid' : 'me';
     final path =
         projectId != null ? '/projects/$projectId/issues.json' : '/issues.json';
+    final dateParam = buildRedmineDateRangeParam(dateFrom, dateTo);
 
     Future<int> fetchCount(String fieldKey, String statusId) async {
+      final qp = <String, dynamic>{
+        fieldKey: userParam,
+        'status_id': statusId,
+        'limit': 1,
+      };
+      if (dateFilterField != null && dateParam != null) {
+        qp[dateFilterField.apiKey] = dateParam;
+      }
       final res = await _dio.get<Map<String, dynamic>>(
         path,
-        queryParameters: {
-          fieldKey: userParam,
-          'status_id': statusId,
-          'limit': 1,
-        },
+        queryParameters: qp,
       );
       return (res.data?['total_count'] as num?)?.toInt() ?? 0;
     }

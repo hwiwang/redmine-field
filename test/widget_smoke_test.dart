@@ -456,7 +456,7 @@ void main() {
     expect(find.text('开发者信息'), findsOneWidget);
     expect(find.text('wanghui@ctci.com'), findsOneWidget);
     expect(find.text(kGithubRepoUrl), findsOneWidget);
-    expect(find.text('v1.0.6 (Build 7)'), findsOneWidget);
+    expect(find.text('v1.0.7 (Build 8)'), findsOneWidget);
     expect(find.text('隐私与数据安全声明'), findsOneWidget);
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('查看开源软件许可'), findsOneWidget);
@@ -1488,28 +1488,237 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Switch sort field to updatedOn (desc) -> #1027 moves to top and shows 更新: chip
-    await tester.tap(find.byKey(const ValueKey('my_tasks_sort_field_btn')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('更新时间').last);
-    await tester.pumpAndSettle();
-
+    // Defaults to updatedOn:desc without tapping sort menu -> #1027 is above #1031
     expect(recordedSorts.last, 'updated_on:desc');
-    expect(find.textContaining('更新: '), findsNWidgets(3));
+    expect(find.text('排序: 更新时间'), findsOneWidget);
+    expect(find.textContaining('更新: '), findsAtLeastNWidgets(2));
     expect(
       tester.getTopLeft(find.text('#1027')).dy,
       lessThan(tester.getTopLeft(find.text('#1031')).dy),
     );
 
-    // Toggle to ascending -> sends `updated_on` (no :asc) and #1026 moves above #1027
+    // Toggle to ascending -> sends `updated_on` (no :asc) and #1026 moves above #1031
     await tester.tap(find.byKey(const ValueKey('my_tasks_sort_dir_btn')));
     await tester.pumpAndSettle();
 
     expect(recordedSorts.last, 'updated_on');
+    expect(find.textContaining('更新: '), findsAtLeastNWidgets(2));
     expect(
       tester.getTopLeft(find.text('#1026')).dy,
-      lessThan(tester.getTopLeft(find.text('#1027')).dy),
+      lessThan(tester.getTopLeft(find.text('#1031')).dy),
     );
+    await tester.scrollUntilVisible(
+      find.text('#1027'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('#1027'), findsOneWidget);
+
+    // Switch sort field to 编号 #ID -> sends `id`
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('my_tasks_sort_field_btn')),
+      -150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('my_tasks_sort_field_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编号 #ID').last);
+    await tester.pumpAndSettle();
+    expect(recordedSorts.last, 'id');
+  });
+
+  testWidgets(
+      'MyTasksScreen displays created, planned, and updated dates on every card and filters both summary and list by date range',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.platformDispatcher.clearLocalesTestValue();
+    });
+
+    final recordedSummaryQueries = <Map<String, dynamic>>[];
+    final recordedIssueQueries = <Map<String, dynamic>>[];
+
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test'));
+    dio.httpClientAdapter = _WidgetStubAdapter((opts) async {
+      if (opts.path == '/issues.json') {
+        final limit = opts.queryParameters['limit'];
+        if (limit == 1) {
+          recordedSummaryQueries.add(Map<String, dynamic>.from(opts.queryParameters));
+          final isFiltered =
+              opts.queryParameters.containsKey('created_on') ||
+              opts.queryParameters.containsKey('updated_on') ||
+              opts.queryParameters.containsKey('due_date');
+          final assigned = opts.queryParameters['assigned_to_id'];
+          final status = opts.queryParameters['status_id'];
+          var count = 0;
+          if (assigned == '18' && status == 'open') {
+            count = isFiltered ? 1 : 2;
+          } else if (assigned == '18' && status == 'closed') {
+            count = isFiltered ? 0 : 4;
+          }
+          return ResponseBody.fromString(
+            jsonEncode({
+              'issues': [],
+              'total_count': count,
+              'offset': 0,
+              'limit': 1,
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        }
+
+        recordedIssueQueries.add(Map<String, dynamic>.from(opts.queryParameters));
+        final hasFilter =
+            opts.queryParameters.containsKey('created_on') ||
+            opts.queryParameters.containsKey('updated_on') ||
+            opts.queryParameters.containsKey('due_date');
+        final allIssues = [
+          {
+            'id': 17857,
+            'project': {'id': 2, 'name': 'CTCI'},
+            'tracker': {'id': 1, 'name': 'Punch after FWD'},
+            'status': {'id': 1, 'name': 'Completed'},
+            'priority': {'id': 2, 'name': 'D'},
+            'author': {'id': 18, 'name': 'WANG Hui'},
+            'assigned_to': {'id': 18, 'name': 'WANG Hui'},
+            'subject': '测试一下',
+            'due_date': '2026-12-27',
+            'created_on': '2026-12-13T04:00:00Z',
+            'updated_on': '2026-12-15T06:00:00Z',
+            'custom_fields': [],
+            'attachments': [],
+          },
+          {
+            'id': 17856,
+            'project': {'id': 2, 'name': 'CTCI'},
+            'tracker': {'id': 1, 'name': 'Punch after FWD'},
+            'status': {'id': 1, 'name': 'New'},
+            'priority': {'id': 2, 'name': 'D'},
+            'author': {'id': 18, 'name': 'WANG Hui'},
+            'assigned_to': {'id': 18, 'name': 'WANG Hui'},
+            'subject': '无计划日期问题',
+            'created_on': '2026-12-01T04:00:00Z',
+            'updated_on': '2026-12-16T06:00:00Z',
+            'custom_fields': [],
+            'attachments': [],
+          },
+        ];
+        final returned = hasFilter ? [allIssues.first] : allIssues;
+        return ResponseBody.fromString(
+          jsonEncode({
+            'issues': returned,
+            'total_count': returned.length,
+            'offset': 0,
+            'limit': 25,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      }
+      return ResponseBody.fromString('{}', 404);
+    });
+
+    final db = _InMemoryAppDatabase();
+    const server = ServerConnection(
+      id: 's-mytasks-dates',
+      name: 'Test',
+      baseUrl: 'https://example.test',
+      apiKey: 'secret',
+    );
+    const meta = RedmineMetadata(
+      user: RedmineUser(id: 18, login: 'wh', name: 'WANG Hui'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(
+            RedmineApiClient(server, dioOverride: dio),
+          ),
+        ],
+        child: MaterialApp(
+          home: MyTasksScreen(
+            metadata: meta,
+            nowProvider: () => DateTime(2026, 12, 18, 11, 0),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Every issue card displays 创建, 计划 (or '-' when missing), and 更新 together
+    expect(find.text('创建: 2026-12-13'), findsOneWidget);
+    expect(find.text('计划: 2026-12-27'), findsOneWidget);
+    expect(find.text('更新: 2026-12-15'), findsOneWidget);
+    expect(find.text('创建: 2026-12-01'), findsOneWidget);
+    expect(find.text('计划: -'), findsOneWidget);
+    expect(find.text('更新: 2026-12-16'), findsOneWidget);
+    expect(find.text('被指派的问题 · 打开（共 2 条）'), findsOneWidget);
+
+    expect(find.text('时间筛选: 更新日期'), findsOneWidget);
+
+    // Tap 近7天 preset -> filters BOTH summary table & list by updated_on=><2026-12-12|2026-12-18
+    recordedSummaryQueries.clear();
+    recordedIssueQueries.clear();
+    await tester.tap(find.byKey(const ValueKey('my_tasks_date_preset_7d')));
+    await tester.pumpAndSettle();
+
+    expect(
+      recordedSummaryQueries.last['updated_on'],
+      '><2026-12-12|2026-12-18',
+    );
+    expect(
+      recordedIssueQueries.last['updated_on'],
+      '><2026-12-12|2026-12-18',
+    );
+    expect(find.text('2026-12-12 ~ 2026-12-18'), findsOneWidget);
+    expect(find.text('被指派的问题 · 打开（共 1 条）'), findsOneWidget);
+    expect(find.text('测试一下'), findsOneWidget);
+    expect(find.text('无计划日期问题'), findsNothing);
+
+    // Switch date filter field to 计划日期 -> re-queries with due_date
+    recordedSummaryQueries.clear();
+    recordedIssueQueries.clear();
+    await tester.tap(find.byKey(const ValueKey('my_tasks_date_field_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('计划日期').last);
+    await tester.pumpAndSettle();
+
+    expect(
+      recordedSummaryQueries.last['due_date'],
+      '><2026-12-12|2026-12-18',
+    );
+    expect(
+      recordedIssueQueries.last['due_date'],
+      '><2026-12-12|2026-12-18',
+    );
+
+    // Tap 本月 -> due_date=><2026-12-01|2026-12-31
+    await tester.tap(find.byKey(const ValueKey('my_tasks_date_preset_month')));
+    await tester.pumpAndSettle();
+    expect(
+      recordedIssueQueries.last['due_date'],
+      '><2026-12-01|2026-12-31',
+    );
+    expect(find.text('2026-12-01 ~ 2026-12-31'), findsOneWidget);
+
+    // Tap clear button -> removes date range params
+    await tester.tap(find.byKey(const ValueKey('my_tasks_date_clear_btn')));
+    await tester.pumpAndSettle();
+    expect(recordedIssueQueries.last.containsKey('due_date'), isFalse);
+    expect(recordedIssueQueries.last.containsKey('created_on'), isFalse);
+    expect(find.text('被指派的问题 · 打开（共 2 条）'), findsOneWidget);
   });
 
   testWidgets(

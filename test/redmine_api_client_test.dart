@@ -1014,6 +1014,38 @@ void main() {
     );
     expect(recordedParams.last['author_id'], '42');
     expect(recordedParams.last['status_id'], 'closed');
+
+    // Date range filters apply cleanly to both fetchMyIssuesSummary and fetchIssues
+    recordedParams.clear();
+    await client.fetchMyIssuesSummary(
+      dateFilterField: IssueDateFilterField.createdOn,
+      dateFrom: '2026-12-12',
+      dateTo: '2026-12-18',
+    );
+    for (final call in recordedParams) {
+      expect(call['created_on'], '><2026-12-12|2026-12-18');
+    }
+
+    await client.fetchIssues(
+      const IssueFilter(
+        dateFilterField: IssueDateFilterField.dueDate,
+        dateFrom: '2026-12-01',
+        dateTo: '2026-12-31',
+      ),
+    );
+    expect(recordedParams.last['due_date'], '><2026-12-01|2026-12-31');
+
+    expect(buildRedmineDateRangeParam('2026-12-01', null), '>=2026-12-01');
+    expect(buildRedmineDateRangeParam(null, '2026-12-31'), '<=2026-12-31');
+    expect(formatLocalDateOnly('2026-12-27'), '2026-12-27');
+    expect(formatLocalDateOnly(''), '-');
+    expect(formatLocalDateOnly('   '), '-');
+    expect(
+      formatLocalDateOnly('2026-12-13T14:51:00Z'),
+      RegExp(r'^\d{4}-\d{2}-\d{2}$').stringMatch(
+        formatLocalDateOnly('2026-12-13T14:51:00Z'),
+      ),
+    );
   });
 
   test('RedmineFormSchemaParser.parseIssuePagePermissions mirrors web edit/delete/notes and avoids attachment icon-del false positives', () {

@@ -1004,6 +1004,30 @@ enum IssueSortField {
   const IssueSortField(this.apiKey);
 }
 
+enum IssueDateFilterField {
+  updatedOn('updated_on'),
+  createdOn('created_on'),
+  dueDate('due_date');
+
+  final String apiKey;
+  const IssueDateFilterField(this.apiKey);
+}
+
+String? buildRedmineDateRangeParam(String? dateFrom, String? dateTo) {
+  final from = (dateFrom ?? '').trim();
+  final to = (dateTo ?? '').trim();
+  if (from.isNotEmpty && to.isNotEmpty) {
+    return '><$from|$to';
+  }
+  if (from.isNotEmpty) {
+    return '>=$from';
+  }
+  if (to.isNotEmpty) {
+    return '<=$to';
+  }
+  return null;
+}
+
 class IssueFilter {
   final int? projectId;
   final String statusId; // '*', 'open', 'closed', or numeric string
@@ -1015,6 +1039,9 @@ class IssueFilter {
   final String searchQuery;
   final IssueSortField sortField;
   final bool sortDescending;
+  final IssueDateFilterField? dateFilterField;
+  final String? dateFrom;
+  final String? dateTo;
 
   const IssueFilter({
     this.projectId,
@@ -1027,6 +1054,9 @@ class IssueFilter {
     this.searchQuery = '',
     this.sortField = IssueSortField.id,
     this.sortDescending = true,
+    this.dateFilterField,
+    this.dateFrom,
+    this.dateTo,
   });
 
   String get sortParam =>
@@ -1037,9 +1067,16 @@ class IssueFilter {
   bool get hasCustomFieldFilters =>
       customFieldFilters.values.any((v) => v.trim().isNotEmpty);
 
+  String? get dateRangeQueryValue =>
+      buildRedmineDateRangeParam(dateFrom, dateTo);
+
+  bool get hasDateRangeFilter =>
+      dateFilterField != null && dateRangeQueryValue != null;
+
   bool get hasActiveFilters =>
       hasSearchQuery ||
       hasCustomFieldFilters ||
+      hasDateRangeFilter ||
       trackerId != null ||
       priorityId != null;
 
@@ -1060,6 +1097,10 @@ class IssueFilter {
     String? searchQuery,
     IssueSortField? sortField,
     bool? sortDescending,
+    IssueDateFilterField? dateFilterField,
+    String? dateFrom,
+    String? dateTo,
+    bool clearDateFilter = false,
   }) {
     return IssueFilter(
       projectId: clearProject ? null : (projectId ?? this.projectId),
@@ -1075,6 +1116,11 @@ class IssueFilter {
       searchQuery: searchQuery ?? this.searchQuery,
       sortField: sortField ?? this.sortField,
       sortDescending: sortDescending ?? this.sortDescending,
+      dateFilterField: clearDateFilter
+          ? null
+          : (dateFilterField ?? this.dateFilterField),
+      dateFrom: clearDateFilter ? null : (dateFrom ?? this.dateFrom),
+      dateTo: clearDateFilter ? null : (dateTo ?? this.dateTo),
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../data/models/redmine_models.dart';
 import '../../l10n/app_localizations.dart';
@@ -12,14 +13,18 @@ enum _MyTaskCategory { assigned, reported }
 
 enum _MyTaskStatusScope { open, closed, total }
 
+enum _MyTaskDatePreset { all, last7Days, last30Days, thisMonth, custom }
+
 class MyTasksScreen extends ConsumerStatefulWidget {
   final RedmineMetadata? metadata;
   final VoidCallback? onMutated;
+  final DateTime Function()? nowProvider;
 
   const MyTasksScreen({
     super.key,
     this.metadata,
     this.onMutated,
+    this.nowProvider,
   });
 
   @override
@@ -30,8 +35,11 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
   int? _selectedProjectId; // null => All projects (matching Redmine Web)
   _MyTaskCategory _category = _MyTaskCategory.assigned;
   _MyTaskStatusScope _statusScope = _MyTaskStatusScope.open;
-  IssueSortField _sortField = IssueSortField.id;
+  IssueSortField _sortField = IssueSortField.updatedOn;
   bool _sortDescending = true;
+  IssueDateFilterField _dateFilterField = IssueDateFilterField.updatedOn;
+  _MyTaskDatePreset _datePreset = _MyTaskDatePreset.all;
+  DateTimeRange? _customDateRange;
 
   MyIssuesSummary _summary = const MyIssuesSummary();
   int? _resolvedUserId;
@@ -74,9 +82,43 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
     }
   }
 
+  DateTime _currentLocalTime() =>
+      (widget.nowProvider?.call() ?? DateTime.now()).toLocal();
+
+  ({String? from, String? to}) _resolveActiveDateRange() {
+    if (_datePreset == _MyTaskDatePreset.all) {
+      return (from: null, to: null);
+    }
+    final fmt = DateFormat('yyyy-MM-dd');
+    final now = _currentLocalTime();
+    final today = DateTime(now.year, now.month, now.day);
+    switch (_datePreset) {
+      case _MyTaskDatePreset.all:
+        return (from: null, to: null);
+      case _MyTaskDatePreset.last7Days:
+        final start = today.subtract(const Duration(days: 6));
+        return (from: fmt.format(start), to: fmt.format(today));
+      case _MyTaskDatePreset.last30Days:
+        final start = today.subtract(const Duration(days: 29));
+        return (from: fmt.format(start), to: fmt.format(today));
+      case _MyTaskDatePreset.thisMonth:
+        final start = DateTime(today.year, today.month, 1);
+        final end = DateTime(today.year, today.month + 1, 0);
+        return (from: fmt.format(start), to: fmt.format(end));
+      case _MyTaskDatePreset.custom:
+        final range = _customDateRange;
+        if (range == null) return (from: null, to: null);
+        return (from: fmt.format(range.start), to: fmt.format(range.end));
+    }
+  }
+
+  bool get _hasDateRangeFilter => _resolveActiveDateRange().from != null;
+
   IssueFilter _buildCurrentFilter() {
     final uid = _resolvedUserId ?? _effectiveMetadata()?.user?.id;
     final userParam = (uid != null && uid > 0) ? '$uid' : 'me';
+    final range = _resolveActiveDateRange();
+    final hasDate = range.from != null || range.to != null;
     return IssueFilter(
       projectId: _selectedProjectId,
       statusId: _statusParamForScope(_statusScope),
@@ -84,6 +126,9 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
       authorId: _category == _MyTaskCategory.reported ? userParam : null,
       sortField: _sortField,
       sortDescending: _sortDescending,
+      dateFilterField: hasDate ? _dateFilterField : null,
+      dateFrom: hasDate ? range.from : null,
+      dateTo: hasDate ? range.to : null,
     );
   }
 
@@ -98,6 +143,8 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
     final client = ref.read(apiClientProvider);
     if (client == null) return;
     final currentEpoch = epoch ?? _loadEpoch;
+    final range = _resolveActiveDateRange();
+    final hasDate = range.from != null || range.to != null;
 
     if (mounted) setState(() => _loadingSummary = true);
     try {
@@ -105,6 +152,9 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
       final summary = await client.fetchMyIssuesSummary(
         projectId: _selectedProjectId,
         currentUserId: uid,
+        dateFilterField: hasDate ? _dateFilterField : null,
+        dateFrom: hasDate ? range.from : null,
+        dateTo: hasDate ? range.to : null,
       );
       if (!mounted || currentEpoch != _loadEpoch) return;
       setState(() {
@@ -135,7 +185,9 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
 
     final filter = _buildCurrentFilter();
     final offset = reset ? 0 : _nextServerOffset;
-    final isDefaultSort = _sortField == IssueSortField.id && _sortDescending;
+    final isDefaultSort =
+        _sortField == IssueSortField.updatedOn && _sortDescending;
+    final canUseOfflineCache = isDefaultSort && !filter.hasDateRangeFilter;
     final cacheKey =
         'mytasks::${server?.id ?? "none"}::${_selectedProjectId ?? "all"}::${_category.name}::${_statusScope.name}';
 
@@ -161,7 +213,7 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
               priorities: _effectiveMetadata()?.priorities ?? const [],
             )
           : rawMerged;
-      if (reset && server != null && isDefaultSort) {
+      if (reset && server != null && canUseOfflineCache) {
         await ref
             .read(appDatabaseProvider)
             .saveIssuesCache(cacheKey, server.id, merged);
@@ -175,7 +227,7 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
         _loadingIssues = false;
       });
     } catch (e) {
-      final cached = (server != null && isDefaultSort)
+      final cached = (server != null && canUseOfflineCache)
           ? await ref.read(appDatabaseProvider).loadIssuesCache(cacheKey)
           : const <RedmineIssue>[];
       if (!mounted || currentEpoch != _loadEpoch) return;
@@ -330,8 +382,12 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
                         _reloadAll();
                       },
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                   ],
+
+                  // === Date Range Filter (Applies to Summary Table + Issue List) ===
+                  _buildDateFilterPanel(s),
+                  const SizedBox(height: 12),
 
                   // === Redmine Web-style Summary Table ===
                   Card(
@@ -826,22 +882,6 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
                   if (issue.assignedTo != null &&
                       issue.assignedTo!.name.isNotEmpty)
                     _TaskPill(s.myTasksAssigneeChip(issue.assignedTo!.name)),
-                  if (issue.dueDate.isNotEmpty)
-                    _TaskPill(s.myTasksDueDateChip(issue.dueDate)),
-                  if (_sortField == IssueSortField.updatedOn &&
-                      issue.effectiveUpdatedOn.isNotEmpty)
-                    _TaskPill(
-                      s.issueUpdatedAtChip(
-                        formatLocalJournalTime(issue.effectiveUpdatedOn),
-                      ),
-                    ),
-                  if (_sortField == IssueSortField.createdOn &&
-                      issue.createdOn.trim().isNotEmpty)
-                    _TaskPill(
-                      s.issueCreatedAtChip(
-                        formatLocalJournalTime(issue.createdOn),
-                      ),
-                    ),
                   for (final cf in displayCfs)
                     _TaskPill('${cf.name}: ${cf.value}'),
                   if (hasAsFound)
@@ -855,7 +895,311 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen> {
                     ),
                 ],
               ),
+              const SizedBox(height: 6),
+              _buildDatesSummaryBar(issue, s),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDatesSummaryBar(RedmineIssue issue, AppStrings s) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final hasDateFilter = _hasDateRangeFilter;
+    final highlightCreated =
+        (hasDateFilter && _dateFilterField == IssueDateFilterField.createdOn) ||
+        _sortField == IssueSortField.createdOn;
+    final highlightDue =
+        (hasDateFilter && _dateFilterField == IssueDateFilterField.dueDate) ||
+        _sortField == IssueSortField.dueDate;
+    final highlightUpdated =
+        (hasDateFilter && _dateFilterField == IssueDateFilterField.updatedOn) ||
+        _sortField == IssueSortField.updatedOn;
+
+    TextStyle styleFor(bool highlighted) => TextStyle(
+      fontSize: 11.5,
+      fontWeight: highlighted ? FontWeight.w700 : FontWeight.w500,
+      color: highlighted ? primary : const Color(0xFF475569),
+    );
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 2,
+        children: [
+          Text(
+            s.myTasksCreatedDateChip(formatLocalDateOnly(issue.createdOn)),
+            style: styleFor(highlightCreated),
+          ),
+          Text(
+            s.myTasksDueDateChip(formatLocalDateOnly(issue.dueDate)),
+            style: styleFor(highlightDue),
+          ),
+          Text(
+            s.myTasksUpdatedDateChip(
+              formatLocalDateOnly(issue.effectiveUpdatedOn),
+            ),
+            style: styleFor(highlightUpdated),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickCustomDateRange(AppStrings s) async {
+    final now = _currentLocalTime();
+    final first = DateTime(2020, 1, 1);
+    final last = DateTime(now.year + 5, 12, 31);
+    final defaultRange = DateTimeRange(
+      start: DateTime(now.year, now.month, now.day).subtract(
+        const Duration(days: 6),
+      ),
+      end: DateTime(now.year, now.month, now.day),
+    );
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: first,
+      lastDate: last,
+      initialDateRange: _customDateRange ?? defaultRange,
+      helpText: s.myTasksDatePickerHelp,
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _customDateRange = picked;
+      _datePreset = _MyTaskDatePreset.custom;
+    });
+    _reloadAll();
+  }
+
+  void _selectDatePreset(_MyTaskDatePreset preset, AppStrings s) {
+    if (preset == _MyTaskDatePreset.custom) {
+      _pickCustomDateRange(s);
+      return;
+    }
+    if (_datePreset == preset) return;
+    setState(() {
+      _datePreset = preset;
+    });
+    _reloadAll();
+  }
+
+  Widget _buildDateFilterPanel(AppStrings s) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final range = _resolveActiveDateRange();
+    final hasDate = range.from != null;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                PopupMenuButton<IssueDateFilterField>(
+                  key: const ValueKey('my_tasks_date_field_btn'),
+                  initialValue: _dateFilterField,
+                  onSelected: (field) {
+                    if (field == _dateFilterField) return;
+                    setState(() => _dateFilterField = field);
+                    if (_hasDateRangeFilter) {
+                      _reloadAll();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    for (final field in IssueDateFilterField.values)
+                      PopupMenuItem<IssueDateFilterField>(
+                        value: field,
+                        child: Row(
+                          children: [
+                            Icon(
+                              _dateFilterField == field
+                                  ? Icons.check
+                                  : Icons.date_range_outlined,
+                              size: 16,
+                              color: _dateFilterField == field
+                                  ? primary
+                                  : const Color(0xFF64748B),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(s.myTasksDateFieldLabel(field)),
+                          ],
+                        ),
+                      ),
+                  ],
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.date_range_outlined,
+                          size: 14,
+                          color: primary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          s.myTasksDateFilterPrefix(
+                            s.myTasksDateFieldLabel(_dateFilterField),
+                          ),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1E293B),
+                          ),
+                        ),
+                        const Icon(
+                          Icons.arrow_drop_down,
+                          size: 16,
+                          color: Color(0xFF475569),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (hasDate)
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          border: Border.all(color: const Color(0xFF93C5FD)),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                '${range.from} ~ ${range.to}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: primary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Tooltip(
+                              message: s.myTasksDateRangeClearTooltip,
+                              child: InkWell(
+                                key: const ValueKey('my_tasks_date_clear_btn'),
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => _selectDatePreset(
+                                  _MyTaskDatePreset.all,
+                                  s,
+                                ),
+                                child: Icon(
+                                  Icons.close,
+                                  size: 14,
+                                  color: primary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                _buildDatePresetChip(
+                  key: const ValueKey('my_tasks_date_preset_all'),
+                  label: s.myTasksDatePresetAll,
+                  selected: _datePreset == _MyTaskDatePreset.all,
+                  onTap: () => _selectDatePreset(_MyTaskDatePreset.all, s),
+                ),
+                _buildDatePresetChip(
+                  key: const ValueKey('my_tasks_date_preset_7d'),
+                  label: s.myTasksDatePreset7d,
+                  selected: _datePreset == _MyTaskDatePreset.last7Days,
+                  onTap: () =>
+                      _selectDatePreset(_MyTaskDatePreset.last7Days, s),
+                ),
+                _buildDatePresetChip(
+                  key: const ValueKey('my_tasks_date_preset_30d'),
+                  label: s.myTasksDatePreset30d,
+                  selected: _datePreset == _MyTaskDatePreset.last30Days,
+                  onTap: () =>
+                      _selectDatePreset(_MyTaskDatePreset.last30Days, s),
+                ),
+                _buildDatePresetChip(
+                  key: const ValueKey('my_tasks_date_preset_month'),
+                  label: s.myTasksDatePresetThisMonth,
+                  selected: _datePreset == _MyTaskDatePreset.thisMonth,
+                  onTap: () =>
+                      _selectDatePreset(_MyTaskDatePreset.thisMonth, s),
+                ),
+                _buildDatePresetChip(
+                  key: const ValueKey('my_tasks_date_preset_custom'),
+                  label: s.myTasksDatePresetCustom,
+                  selected: _datePreset == _MyTaskDatePreset.custom,
+                  onTap: () => _selectDatePreset(_MyTaskDatePreset.custom, s),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDatePresetChip({
+    required Key key,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return InkWell(
+      key: key,
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? primary : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected ? primary : const Color(0xFFE2E8F0),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? Colors.white : const Color(0xFF334155),
           ),
         ),
       ),

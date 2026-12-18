@@ -34,6 +34,19 @@ String formatLocalJournalTime(String rawIso) {
       : trimmed;
 }
 
+String formatLocalDateOnly(String rawDateOrIso) {
+  final trimmed = rawDateOrIso.trim();
+  if (trimmed.isEmpty) return '-';
+  if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(trimmed)) {
+    return trimmed;
+  }
+  final parsed = DateTime.tryParse(trimmed);
+  if (parsed != null) {
+    return DateFormat('yyyy-MM-dd').format(parsed.toLocal());
+  }
+  return trimmed.length >= 10 ? trimmed.substring(0, 10) : trimmed;
+}
+
 FormattedJournalDetail formatJournalDetail(
   RedmineJournalDetail detail, {
   required RedmineMetadata metadata,
