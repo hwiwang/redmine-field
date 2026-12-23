@@ -1246,9 +1246,9 @@ class AppStrings {
         en: 'Configure Redmine Server',
       );
   String get guideStep1Detail => _t(
-        zh: '输入您的 Redmine 站点地址（如 https://redmine.example.com），填写个人 API Key 或账号密码，保存后即可自动同步项目、跟踪类型与自定义字段。',
-        zhHant: '輸入您的 Redmine 站點位址（如 https://redmine.example.com），填寫個人 API Key 或帳號密碼，儲存後即可自動同步專案、追蹤類型與自訂欄位。',
-        en: 'Enter your Redmine URL (e.g. https://redmine.example.com) and API Key or username/password to sync projects, trackers, and custom fields.',
+        zh: '使用前请务必确认 Redmine 服务器后台已勾选「启用 REST web service」（Redmine 7.0：管理 → 配置 → 集成；旧版：管理 → 配置 → API），即使使用账号密码登录也必须开启。随后输入站点地址（如 https://redmine.example.com），填写个人 API Key 或账号密码，保存后即可自动同步项目、跟踪类型与自定义字段。',
+        zhHant: '使用前請務必確認 Redmine 伺服器後台已勾選「啟用 REST web service」（Redmine 7.0：管理 → 設定 → 整合；舊版：管理 → 設定 → API），即使使用帳號密碼登入也必須開啟。隨後輸入站點位址（如 https://redmine.example.com），填寫個人 API Key 或帳號密碼，儲存後即可自動同步專案、追蹤類型與自訂欄位。',
+        en: 'Before using the app, ensure "Enable REST web service" is enabled on your Redmine server (Redmine 7.0: Administration → Settings → Integrations; older: Administration → Settings → API) — this is required even for username/password login. Then enter your Redmine URL and API Key or credentials to sync projects, trackers, and custom fields.',
       );
   String get guideStep2Title => _t(
         zh: '现场拍照、红笔圈注与语音录入',
@@ -1282,6 +1282,16 @@ class AppStrings {
       );
   String get faqSectionTitle =>
       _t(zh: '常见问题（FAQ）', zhHant: '常見問題（FAQ）', en: 'FAQ');
+  String get faqRestApiQ => _t(
+        zh: '为什么必须在 Redmine 服务器开启 REST API？账号密码登录也需要吗？',
+        zhHant: '為什麼必須在 Redmine 伺服器開啟 REST API？帳號密碼登入也需要嗎？',
+        en: 'Why must REST API be enabled on Redmine? Is it needed for password login too?',
+      );
+  String get faqRestApiA => _t(
+        zh: '是的。本应用所有读写操作均通过 Redmine REST API 通信，服务器必须开启 REST web service 方可正常使用。若未开启，即使使用账号密码（Basic Auth）登录，服务端也会忽略认证并降级为匿名访问，导致拍照上传或提交时报 HTTP 403。请用管理员账号在后台开启：Redmine 7.0 及以上位于「管理 → 配置 → 集成」，6.1 及更早版本位于「管理 → 配置 → API」，勾选「启用 REST web service」并保存。',
+        zhHant: '是的。本應用所有讀寫操作均透過 Redmine REST API 通訊，伺服器必須開啟 REST web service 方可正常使用。若未開啟，即使使用帳號密碼（Basic Auth）登入，伺服器也會忽略認證並降級為匿名存取，導致拍照上傳或提交時報 HTTP 403。請用管理員帳號在後台開啟：Redmine 7.0 及以上位於「管理 → 設定 → 整合」，6.1 及更早版本位於「管理 → 設定 → API」，勾選「啟用 REST web service」並儲存。',
+        en: 'Yes. All read/write operations use the Redmine REST API, so the server must have REST web service enabled before the app can work. Otherwise, even username/password (Basic Auth) logins are ignored and fall back to anonymous access, causing HTTP 403 errors on uploads or submissions. Sign in as an admin and check "Enable REST web service" under Administration → Settings → Integrations (Redmine 7.0+) or Administration → Settings → API (Redmine 6.1 and earlier), then save.',
+      );
   String get faq1Q => _t(
         zh: '如何获取 Redmine 个人 API Key？',
         zhHant: '如何取得 Redmine 個人 API Key？',

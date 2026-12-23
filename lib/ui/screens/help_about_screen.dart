@@ -7,8 +7,8 @@ import '../../l10n/app_localizations.dart';
 import '../../services/app_update_service.dart';
 import '../../services/app_updater/platform_launcher.dart';
 
-const String kAppVersion = '1.0.8';
-const String kAppBuildNumber = '9';
+const String kAppVersion = '1.0.9';
+const String kAppBuildNumber = '10';
 
 class HelpAboutScreen extends StatefulWidget {
   final AppUpdateService? updateService;
@@ -174,6 +174,8 @@ class _HelpAboutScreenState extends State<HelpAboutScreen> {
             titleColor: primary,
             child: Column(
               children: [
+                _FaqItem(question: s.faqRestApiQ, answer: s.faqRestApiA),
+                const Divider(height: 1),
                 _FaqItem(question: s.faq1Q, answer: s.faq1A),
                 const Divider(height: 1),
                 _FaqItem(question: s.faq2Q, answer: s.faq2A),

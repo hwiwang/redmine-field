@@ -448,6 +448,10 @@ void main() {
       scrollable: mainScrollable,
     );
     expect(find.text('常见问题（FAQ）'), findsOneWidget);
+    expect(
+      find.text('为什么必须在 Redmine 服务器开启 REST API？账号密码登录也需要吗？'),
+      findsOneWidget,
+    );
 
     await tester.scrollUntilVisible(
       find.text('查看开源软件许可'),
@@ -457,7 +461,7 @@ void main() {
     expect(find.text('开发者信息'), findsOneWidget);
     expect(find.text('wanghui@ctci.com'), findsOneWidget);
     expect(find.text(kGithubRepoUrl), findsOneWidget);
-    expect(find.text('v1.0.8 (Build 9)'), findsOneWidget);
+    expect(find.text('v1.0.9 (Build 10)'), findsOneWidget);
     expect(find.text('隐私与数据安全声明'), findsOneWidget);
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('查看开源软件许可'), findsOneWidget);
@@ -2840,16 +2844,16 @@ void main() {
         return const UpdateCheckResult(
           currentVersion: kAppVersion,
           latest: AppReleaseInfo(
-            tagName: 'v1.0.9',
-            version: '1.0.9',
-            title: 'Redmine Field v1.0.9',
+            tagName: 'v1.0.10',
+            version: '1.0.10',
+            title: 'Redmine Field v1.0.10',
             notes: '- 新增自动检查更新与 APK 安装',
-            htmlUrl: '$kGithubRepoUrl/releases/tag/v1.0.9',
+            htmlUrl: '$kGithubRepoUrl/releases/tag/v1.0.10',
             assets: [
               ReleaseAsset(
-                name: 'redmine-field-v1.0.9-android.apk',
+                name: 'redmine-field-v1.0.10-android.apk',
                 downloadUrl:
-                    '$kGithubRepoUrl/releases/download/v1.0.9/redmine-field-v1.0.9-android.apk',
+                    '$kGithubRepoUrl/releases/download/v1.0.10/redmine-field-v1.0.10-android.apk',
                 size: 1024 * 1024,
               ),
             ],
@@ -2857,9 +2861,9 @@ void main() {
           hasUpdate: true,
           isDebugChannel: false,
           matchedAndroidAsset: ReleaseAsset(
-            name: 'redmine-field-v1.0.9-android.apk',
+            name: 'redmine-field-v1.0.10-android.apk',
             downloadUrl:
-                '$kGithubRepoUrl/releases/download/v1.0.9/redmine-field-v1.0.9-android.apk',
+                '$kGithubRepoUrl/releases/download/v1.0.10/redmine-field-v1.0.10-android.apk',
             size: 1024 * 1024,
           ),
           missingFlavorAsset: false,
@@ -2908,12 +2912,12 @@ void main() {
     await tester.tap(find.text('检查更新'));
     await tester.pumpAndSettle();
     expect(find.text('发现新版本'), findsOneWidget);
-    expect(find.text('v$kAppVersion → v1.0.9'), findsOneWidget);
+    expect(find.text('v$kAppVersion → v1.0.10'), findsOneWidget);
     expect(find.text('- 新增自动检查更新与 APK 安装'), findsOneWidget);
 
     await tester.tap(find.text('立即下载并安装'));
     await tester.pumpAndSettle();
-    expect(launcher.installedApkPaths, ['/tmp/updates/redmine-field-v1.0.9-android.apk']);
+    expect(launcher.installedApkPaths, ['/tmp/updates/redmine-field-v1.0.10-android.apk']);
   });
 
   testWidgets(
@@ -2940,16 +2944,16 @@ void main() {
         return UpdateCheckResult(
           currentVersion: kAppVersion,
           latest: AppReleaseInfo(
-            tagName: 'v1.0.9',
-            version: '1.0.9',
-            title: 'Redmine Field v1.0.9',
+            tagName: 'v1.0.10',
+            version: '1.0.10',
+            title: 'Redmine Field v1.0.10',
             notes: List.filled(6, '更新说明详情：修复问题并优化稳定性。').join('\n'),
-            htmlUrl: '$kGithubRepoUrl/releases/tag/v1.0.9',
+            htmlUrl: '$kGithubRepoUrl/releases/tag/v1.0.10',
             assets: [
               ReleaseAsset(
-                name: 'redmine-field-v1.0.9-android.apk',
+                name: 'redmine-field-v1.0.10-android.apk',
                 downloadUrl:
-                    '$kGithubRepoUrl/releases/download/v1.0.9/redmine-field-v1.0.9-android.apk',
+                    '$kGithubRepoUrl/releases/download/v1.0.10/redmine-field-v1.0.10-android.apk',
                 size: checkCount == 1 ? 70375209 : 70374103,
               ),
             ],
@@ -2957,9 +2961,9 @@ void main() {
           hasUpdate: true,
           isDebugChannel: false,
           matchedAndroidAsset: ReleaseAsset(
-            name: 'redmine-field-v1.0.9-android.apk',
+            name: 'redmine-field-v1.0.10-android.apk',
             downloadUrl:
-                '$kGithubRepoUrl/releases/download/v1.0.9/redmine-field-v1.0.9-android.apk',
+                '$kGithubRepoUrl/releases/download/v1.0.10/redmine-field-v1.0.10-android.apk',
             size: checkCount == 1 ? 70375209 : 70374103,
           ),
           missingFlavorAsset: false,
@@ -3025,7 +3029,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       launcher.installedApkPaths,
-      ['/tmp/updates/redmine-field-v1.0.9-android.apk'],
+      ['/tmp/updates/redmine-field-v1.0.10-android.apk'],
     );
   });
 
