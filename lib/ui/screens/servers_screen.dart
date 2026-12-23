@@ -9,7 +9,9 @@ import '../../utils/redmine_validation_helper.dart';
 import 'help_about_screen.dart';
 
 class ServersScreen extends ConsumerWidget {
-  const ServersScreen({super.key});
+  final RedmineApiClient Function(ServerConnection server)? clientFactory;
+
+  const ServersScreen({super.key, this.clientFactory});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -118,7 +120,10 @@ class ServersScreen extends ConsumerWidget {
   ) async {
     final savedAsDefault = await showDialog<bool>(
       context: context,
-      builder: (_) => _ServerEditorDialog(initial: initial),
+      builder: (_) => _ServerEditorDialog(
+        initial: initial,
+        clientFactory: clientFactory,
+      ),
     );
     if (savedAsDefault == true &&
         context.mounted &&
@@ -195,8 +200,9 @@ class _EmptyServersGuide extends StatelessWidget {
 
 class _ServerEditorDialog extends ConsumerStatefulWidget {
   final ServerConnection? initial;
+  final RedmineApiClient Function(ServerConnection server)? clientFactory;
 
-  const _ServerEditorDialog({this.initial});
+  const _ServerEditorDialog({this.initial, this.clientFactory});
 
   @override
   ConsumerState<_ServerEditorDialog> createState() =>
@@ -288,7 +294,10 @@ class _ServerEditorDialogState extends ConsumerState<_ServerEditorDialog> {
       _testOk = false;
     });
     try {
-      final meta = await RedmineApiClient(_buildModel()).getMetadata();
+      final client = (widget.clientFactory ?? RedmineApiClient.new)(
+        _buildModel(),
+      );
+      final meta = await client.getMetadata(requireAuthenticatedUser: true);
       final user = meta.user?.displayName ?? s.authenticatedFallback;
       if (mounted) {
         setState(() {

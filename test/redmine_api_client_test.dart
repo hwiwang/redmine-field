@@ -1741,4 +1741,233 @@ void main() {
       [1027, 1031],
     );
   });
+
+  test('getMetadata(requireAuthenticatedUser: true) detects anonymous fallback, 403/401 REST API failures, and valid auth', () async {
+    const server = ServerConnection(
+      id: 'srv-auth',
+      name: 'Redmine 7',
+      baseUrl: 'https://redmine7.test',
+      authType: ServerAuthType.basic,
+      username: 'admin',
+      password: 'secret',
+    );
+
+    ResponseBody jsonResp(Object body, [int status = 200]) =>
+        ResponseBody.fromString(
+          jsonEncode(body),
+          status,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+
+    // 1. Public site with REST API disabled: /projects.json -> 200, /users/current.json -> 403
+    final dioPublicDisabled = Dio(BaseOptions(baseUrl: server.baseUrl))
+      ..httpClientAdapter = _StubAdapter((opts) async {
+        if (opts.path == '/users/current.json') {
+          return ResponseBody.fromString('Forbidden', 403);
+        }
+        if (opts.path == '/projects.json') {
+          return jsonResp({
+            'projects': [
+              {'id': 1, 'identifier': 'fwd', 'name': 'Fwd'}
+            ]
+          });
+        }
+        return jsonResp({});
+      });
+    final clientPublicDisabled =
+        RedmineApiClient(server, dioOverride: dioPublicDisabled);
+    await expectLater(
+      clientPublicDisabled.getMetadata(requireAuthenticatedUser: true),
+      throwsA(
+        isA<RedmineAuthVerificationException>()
+            .having(
+              (e) => e.issue,
+              'issue',
+              RedmineAuthVerificationIssue.anonymousFallback,
+            )
+            .having((e) => e.statusCode, 'statusCode', 403),
+      ),
+    );
+
+    // 2. /users/current.json returns anonymous user (empty login) -> rejected in strict mode, null in normal mode
+    final dioAnonUser = Dio(BaseOptions(baseUrl: server.baseUrl))
+      ..httpClientAdapter = _StubAdapter((opts) async {
+        if (opts.path == '/users/current.json') {
+          return jsonResp({
+            'user': {'id': 2, 'login': '', 'lastname': 'Anonymous'}
+          });
+        }
+        if (opts.path == '/projects.json') {
+          return jsonResp({'projects': []});
+        }
+        if (opts.path == '/trackers.json') {
+          return jsonResp({'trackers': []});
+        }
+        if (opts.path == '/issue_statuses.json') {
+          return jsonResp({'issue_statuses': []});
+        }
+        if (opts.path == '/enumerations/issue_priorities.json') {
+          return jsonResp({'issue_priorities': []});
+        }
+        return jsonResp({});
+      });
+    final clientAnonUser = RedmineApiClient(server, dioOverride: dioAnonUser);
+    await expectLater(
+      clientAnonUser.getMetadata(requireAuthenticatedUser: true),
+      throwsA(
+        isA<RedmineAuthVerificationException>().having(
+          (e) => e.issue,
+          'issue',
+          RedmineAuthVerificationIssue.anonymousFallback,
+        ),
+      ),
+    );
+    final normalMeta = await clientAnonUser.getMetadata();
+    expect(normalMeta.user, isNull);
+
+    // 3. Login-required site with REST API disabled: both 403 -> forbidden
+    final dioAll403 = Dio(BaseOptions(baseUrl: server.baseUrl))
+      ..httpClientAdapter = _StubAdapter((opts) async {
+        return ResponseBody.fromString('Forbidden', 403);
+      });
+    await expectLater(
+      RedmineApiClient(server, dioOverride: dioAll403)
+          .getMetadata(requireAuthenticatedUser: true),
+      throwsA(
+        isA<RedmineAuthVerificationException>().having(
+          (e) => e.issue,
+          'issue',
+          RedmineAuthVerificationIssue.forbidden,
+        ),
+      ),
+    );
+
+    // 4. Both 401 -> unauthorized
+    final dioAll401 = Dio(BaseOptions(baseUrl: server.baseUrl))
+      ..httpClientAdapter = _StubAdapter((opts) async {
+        return ResponseBody.fromString('Unauthorized', 401);
+      });
+    await expectLater(
+      RedmineApiClient(server, dioOverride: dioAll401)
+          .getMetadata(requireAuthenticatedUser: true),
+      throwsA(
+        isA<RedmineAuthVerificationException>().having(
+          (e) => e.issue,
+          'issue',
+          RedmineAuthVerificationIssue.unauthorized,
+        ),
+      ),
+    );
+
+    // 5. Wrong path (404 on both) -> preserves DioException 404
+    final dioAll404 = Dio(BaseOptions(baseUrl: server.baseUrl))
+      ..httpClientAdapter = _StubAdapter((opts) async {
+        return ResponseBody.fromString('Not Found', 404);
+      });
+    await expectLater(
+      RedmineApiClient(server, dioOverride: dioAll404)
+          .getMetadata(requireAuthenticatedUser: true),
+      throwsA(
+        isA<DioException>()
+            .having((e) => e.response?.statusCode, 'statusCode', 404),
+      ),
+    );
+
+    // 6. Valid authenticated admin -> succeeds
+    final dioValid = Dio(BaseOptions(baseUrl: server.baseUrl))
+      ..httpClientAdapter = _StubAdapter((opts) async {
+        if (opts.path == '/users/current.json') {
+          return jsonResp({
+            'user': {
+              'id': 1,
+              'login': 'admin',
+              'firstname': 'Redmine',
+              'lastname': 'Admin',
+              'admin': true,
+            }
+          });
+        }
+        if (opts.path == '/projects.json') {
+          return jsonResp({
+            'projects': [
+              {'id': 1, 'identifier': 'fwd', 'name': 'Fwd'}
+            ]
+          });
+        }
+        if (opts.path == '/trackers.json') {
+          return jsonResp({'trackers': []});
+        }
+        if (opts.path == '/issue_statuses.json') {
+          return jsonResp({'issue_statuses': []});
+        }
+        if (opts.path == '/enumerations/issue_priorities.json') {
+          return jsonResp({'issue_priorities': []});
+        }
+        if (opts.path == '/custom_fields.json') {
+          return jsonResp({'custom_fields': []});
+        }
+        return jsonResp({});
+      });
+    final okMeta = await RedmineApiClient(server, dioOverride: dioValid)
+        .getMetadata(requireAuthenticatedUser: true);
+    expect(okMeta.user?.isAuthenticated, isTrue);
+    expect(okMeta.user?.login, 'admin');
+    expect(okMeta.projects, hasLength(1));
+
+    // Localized formatting covers Redmine 7.0 Integrations path and legacy API path
+    const zh = AppStrings(ResolvedLanguage.zhHans);
+    final msg = formatRedmineErrorMessage(
+      const RedmineAuthVerificationException(
+        issue: RedmineAuthVerificationIssue.anonymousFallback,
+        statusCode: 403,
+      ),
+      zh,
+    );
+    expect(msg, contains('启用 REST web service'));
+    expect(msg, contains('管理 → 配置 → 集成'));
+  });
+
+  test('formatStoredOutboxError maps legacy and compact HTTP errors accurately without misreporting 403 as 422', () {
+    const zh = AppStrings(ResolvedLanguage.zhHans);
+
+    const legacy403 =
+        'DioException [bad response]: This exception was thrown because the response has a status code of 403 and RequestOptions.validateStatus was configured to throw for this status code.';
+    expect(formatStoredOutboxError(legacy403, zh), zh.errForbidden);
+    expect(formatStoredOutboxError(legacy403, zh), isNot(contains('422')));
+
+    const legacy401 =
+        'DioException [bad response]: This exception was thrown because the response has a status code of 401';
+    expect(formatStoredOutboxError(legacy401, zh), zh.errUnauthorized);
+
+    const legacy404 =
+        'DioException [bad response]: This exception was thrown because the response has a status code of 404';
+    expect(formatStoredOutboxError(legacy404, zh), zh.errNotFound);
+
+    const legacy503 =
+        'DioException [bad response]: This exception was thrown because the response has a status code of 503';
+    expect(formatStoredOutboxError(legacy503, zh), zh.errServerStatus(503));
+
+    const legacy422 =
+        'DioException [bad response]: This exception was thrown because the response has a status code of 422';
+    expect(formatStoredOutboxError(legacy422, zh), zh.legacyValidation422Summary);
+
+    expect(formatStoredOutboxError('HTTP 403', zh), zh.errForbidden);
+    expect(formatStoredOutboxError('HTTP 401', zh), zh.errUnauthorized);
+    expect(formatStoredOutboxError('HTTP 422', zh), zh.legacyValidation422Summary);
+    expect(formatStoredOutboxError('TIMEOUT', zh), zh.errTimeout);
+    expect(formatStoredOutboxError('CONNECTION_ERROR', zh), zh.errConnection);
+    expect(formatStoredOutboxError('Unit 不能为空', zh), 'Unit 不能为空');
+
+    final dio403 = DioException(
+      requestOptions: RequestOptions(path: '/uploads.json'),
+      response: Response(
+        requestOptions: RequestOptions(path: '/uploads.json'),
+        statusCode: 403,
+      ),
+      type: DioExceptionType.badResponse,
+    );
+    expect(extractStoredOutboxError(dio403), 'HTTP 403');
+  });
 }

@@ -123,14 +123,6 @@ class _OutboxScreenState extends ConsumerState<OutboxScreen> {
     );
   }
 
-  String _formatStoredError(String raw, AppStrings s) {
-    if (raw.contains('status code of 422') ||
-        raw.contains('DioException [bad response]')) {
-      return s.legacyValidation422Summary;
-    }
-    return raw;
-  }
-
   Future<void> _syncOne(OutboxDraft draft) async {
     final s = AppStrings.of(context);
     final servers = ref.read(serversProvider).valueOrNull ?? const [];
@@ -280,7 +272,7 @@ class _OutboxScreenState extends ConsumerState<OutboxScreen> {
                                 const SizedBox(height: 8),
                                 Text(
                                   s.lastFailureReason(
-                                    _formatStoredError(d.errorMessage!, s),
+                                    formatStoredOutboxError(d.errorMessage!, s),
                                   ),
                                   style: const TextStyle(
                                     color: Color(0xFFB91C1C),

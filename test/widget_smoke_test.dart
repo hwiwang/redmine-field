@@ -3058,6 +3058,124 @@ void main() {
     expect(find.text('查看开源软件许可'), findsOneWidget);
     expect(find.text('检查更新'), findsNothing);
   });
+
+  testWidgets(
+      'ServersScreen connection test fails with REST API guidance when server falls back to anonymous, while still allowing Save',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    final dio = Dio(BaseOptions(baseUrl: 'https://redmine7.example.com'))
+      ..httpClientAdapter = _WidgetStubAdapter((opts) async {
+        if (opts.path == '/users/current.json') {
+          return ResponseBody.fromString('Forbidden', 403);
+        }
+        if (opts.path == '/projects.json') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'projects': [
+                {'id': 1, 'identifier': 'fwd', 'name': 'Fwd'}
+              ]
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json']
+            },
+          );
+        }
+        return ResponseBody.fromString('{}', 404);
+      });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          home: ServersScreen(
+            clientFactory: (server) => RedmineApiClient(
+              server,
+              dioOverride: dio,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('添加 Redmine 服务器').first);
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(1), 'https://redmine7.example.com');
+    await tester.enterText(fields.at(2), 'admin');
+    await tester.enterText(fields.at(3), 'secret');
+    await tester.pump();
+
+    await tester.tap(find.text('测试连接'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('连接成功'), findsNothing);
+    expect(find.textContaining('启用 REST web service'), findsOneWidget);
+    expect(find.textContaining('管理 → 配置 → 集成'), findsOneWidget);
+
+    // Save remains enabled even after a failed connection test
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final saved = await db.listServers();
+    expect(saved, hasLength(1));
+    expect(saved.first.username, 'admin');
+  });
+
+  testWidgets(
+      'OutboxScreen displays HTTP 403 permission error cleanly instead of misreporting as 422',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+    final db = _InMemoryAppDatabase();
+    final now = DateTime(2026, 12, 23, 14, 24);
+    await db.upsertOutboxDraft(
+      OutboxDraft(
+        id: 'draft-403-legacy',
+        serverId: 'srv-1',
+        type: OutboxDraftType.create,
+        projectId: 1,
+        projectName: 'Fwd',
+        summary: '错了不是那个',
+        payload: {'project_id': 1, 'subject': '错了不是那个'},
+        status: OutboxStatus.failed,
+        errorMessage:
+            'DioException [bad response]: This exception was thrown because the response has a status code of 403',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          apiClientProvider.overrideWithValue(null),
+        ],
+        child: const MaterialApp(
+          home: OutboxScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('权限不足（HTTP 403）'), findsOneWidget);
+    expect(find.textContaining('表单校验未通过（422）'), findsNothing);
+  });
 }
 
 class _FakePlatformLauncher implements PlatformLauncher {

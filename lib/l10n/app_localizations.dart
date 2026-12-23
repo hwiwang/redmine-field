@@ -655,6 +655,21 @@ class AppStrings {
         zhHant: '伺服器回傳異常狀態（HTTP $code）',
         en: 'Server error (HTTP $code).',
       );
+  String get errAuthAnonymousFallback => _t(
+        zh: '服务器可访问，但当前账号认证未生效（处于匿名访问状态）。即使使用账号密码登录，也请在 Redmine 后台勾选「启用 REST web service」（Redmine 7.0：管理 → 配置 → 集成；旧版：管理 → 配置 → API），并核对账号密码或 API Key。',
+        zhHant: '伺服器可連線，但目前帳號認證未生效（處於匿名存取狀態）。即使使用帳號密碼登入，也請在 Redmine 後台勾選「啟用 REST web service」（Redmine 7.0：管理 → 設定 → 整合；舊版：管理 → 設定 → API），並核對帳號密碼或 API Key。',
+        en: 'Server is reachable, but authentication did not take effect (anonymous access). Even with username/password login, enable "Enable REST web service" in Redmine (7.0: Administration → Settings → Integrations; older: Administration → Settings → API) and verify your credentials.',
+      );
+  String get errAuthRestApiForbidden => _t(
+        zh: '服务器拒绝了 REST API 请求（HTTP 403）。即使使用账号密码登录，也请确认 Redmine 后台已勾选「启用 REST web service」（Redmine 7.0：管理 → 配置 → 集成；旧版：管理 → 配置 → API），并检查账号权限。',
+        zhHant: '伺服器拒絕了 REST API 請求（HTTP 403）。即使使用帳號密碼登入，也請確認 Redmine 後台已勾選「啟用 REST web service」（Redmine 7.0：管理 → 設定 → 整合；舊版：管理 → 設定 → API），並檢查帳號權限。',
+        en: 'Server rejected the REST API request (HTTP 403). Even with username/password login, ensure "Enable REST web service" is enabled in Redmine (7.0: Administration → Settings → Integrations; older: Administration → Settings → API) and check account permissions.',
+      );
+  String get errAuthRestApiUnauthorized => _t(
+        zh: '认证失败（HTTP 401）：请核对账号密码或 API Key，并确认 Redmine 后台已勾选「启用 REST web service」（Redmine 7.0：管理 → 配置 → 集成；旧版：管理 → 配置 → API）。',
+        zhHant: '認證失敗（HTTP 401）：請核對帳號密碼或 API Key，並確認 Redmine 後台已勾選「啟用 REST web service」（Redmine 7.0：管理 → 設定 → 整合；舊版：管理 → 設定 → API）。',
+        en: 'Authentication failed (HTTP 401): check your username/password or API Key, and ensure "Enable REST web service" is enabled in Redmine (7.0: Administration → Settings → Integrations; older: Administration → Settings → API).',
+      );
 
   // === Issue Detail Screen & Journal Formatter ===
   String issueDetailTitle(int id) =>

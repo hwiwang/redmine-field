@@ -63,6 +63,26 @@ RedmineValidationException? tryExtractRedmineValidationError(Object error) {
   return null;
 }
 
+enum RedmineAuthVerificationIssue {
+  anonymousFallback,
+  forbidden,
+  unauthorized,
+}
+
+class RedmineAuthVerificationException implements Exception {
+  final RedmineAuthVerificationIssue issue;
+  final int? statusCode;
+
+  const RedmineAuthVerificationException({
+    required this.issue,
+    this.statusCode,
+  });
+
+  @override
+  String toString() =>
+      'RedmineAuthVerificationException(${issue.name}, statusCode: $statusCode)';
+}
+
 bool isRedmineForbiddenError(Object error) =>
     error is DioException && error.response?.statusCode == 403;
 
@@ -70,6 +90,17 @@ bool isRedmineNotFoundError(Object error) =>
     error is DioException && error.response?.statusCode == 404;
 
 String formatRedmineErrorMessage(Object error, AppStrings s) {
+  if (error is RedmineAuthVerificationException) {
+    switch (error.issue) {
+      case RedmineAuthVerificationIssue.anonymousFallback:
+        return s.errAuthAnonymousFallback;
+      case RedmineAuthVerificationIssue.forbidden:
+        return s.errAuthRestApiForbidden;
+      case RedmineAuthVerificationIssue.unauthorized:
+        return s.errAuthRestApiUnauthorized;
+    }
+  }
+
   final valErr = tryExtractRedmineValidationError(error);
   if (valErr != null) return valErr.formattedMessage;
 
@@ -98,6 +129,89 @@ String formatRedmineErrorMessage(Object error, AppStrings s) {
     return raw.substring('Exception: '.length).trim();
   }
   return raw;
+}
+
+/// Converts a sync exception into a clean, locale-independent string suitable
+/// for SQLite persistence in `outbox_drafts.error_message`.
+String extractStoredOutboxError(Object error) {
+  final valErr = tryExtractRedmineValidationError(error);
+  if (valErr != null) return valErr.formattedMessage;
+
+  if (error is DioException) {
+    final code = error.response?.statusCode;
+    if (code != null && code >= 400) {
+      return 'HTTP $code';
+    }
+    switch (error.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+        return 'TIMEOUT';
+      case DioExceptionType.connectionError:
+        return 'CONNECTION_ERROR';
+      default:
+        break;
+    }
+    final msg = (error.message ?? '').trim();
+    if (msg.isNotEmpty) return msg;
+  }
+
+  final raw = error.toString().trim();
+  if (raw.startsWith('Exception: ')) {
+    return raw.substring('Exception: '.length).trim();
+  }
+  return raw;
+}
+
+final RegExp _compactHttpCodeRe = RegExp(r'^HTTP\s+(\d{3})$', caseSensitive: false);
+final RegExp _legacyStatusCodeRe = RegExp(
+  r'(?:status code of|HTTP)\s+(\d{3})\b',
+  caseSensitive: false,
+);
+
+String _formatHttpStatusCode(int code, AppStrings s) {
+  if (code == 401) return s.errUnauthorized;
+  if (code == 403) return s.errForbidden;
+  if (code == 404) return s.errNotFound;
+  if (code == 422) return s.legacyValidation422Summary;
+  return s.errServerStatus(code);
+}
+
+/// Formats a persisted outbox error message for UI display, accurately mapping
+/// both compact markers (`HTTP 403`, `TIMEOUT`) and legacy raw `DioException`
+/// dumps without misclassifying non-422 HTTP errors as validation failures.
+String formatStoredOutboxError(String raw, AppStrings s) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+
+  final upper = trimmed.toUpperCase();
+  if (upper == 'TIMEOUT') return s.errTimeout;
+  if (upper == 'CONNECTION_ERROR') return s.errConnection;
+
+  final compactMatch = _compactHttpCodeRe.firstMatch(trimmed);
+  if (compactMatch != null) {
+    final code = int.tryParse(compactMatch.group(1) ?? '');
+    if (code != null && code >= 400) {
+      return _formatHttpStatusCode(code, s);
+    }
+  }
+
+  final isLegacyDioDump = trimmed.contains('DioException') ||
+      trimmed.toLowerCase().contains('status code of');
+  if (isLegacyDioDump) {
+    final codeMatch = _legacyStatusCodeRe.firstMatch(trimmed);
+    if (codeMatch != null) {
+      final code = int.tryParse(codeMatch.group(1) ?? '');
+      if (code != null && code >= 400) {
+        return _formatHttpStatusCode(code, s);
+      }
+    }
+    final lower = trimmed.toLowerCase();
+    if (lower.contains('timeout')) return s.errTimeout;
+    if (lower.contains('connection error')) return s.errConnection;
+  }
+
+  return trimmed;
 }
 
 class LearnedRequiredFields {

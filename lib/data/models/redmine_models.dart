@@ -139,6 +139,8 @@ class RedmineUser {
     this.admin = false,
   });
 
+  bool get isAuthenticated => id > 0 && login.trim().isNotEmpty;
+
   String get displayName {
     if (name.trim().isNotEmpty) return name.trim();
     final full = '$lastname$firstname'.trim();

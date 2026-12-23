@@ -116,7 +116,78 @@ class RedmineApiClient {
     return (baseUrl: rawUrl, proxyTargetHeader: null);
   }
 
-  Future<RedmineMetadata> getMetadata() async {
+  Future<RedmineMetadata> getMetadata({
+    bool requireAuthenticatedUser = false,
+  }) async {
+    RedmineUser? user;
+    Response<Map<String, dynamic>> projRes;
+
+    if (requireAuthenticatedUser) {
+      final userProbeFuture = _probeCurrentUser();
+      final projProbeFuture = _probeProjects();
+      final userProbe = await userProbeFuture;
+      final projProbe = await projProbeFuture;
+
+      if (userProbe.user != null && userProbe.user!.isAuthenticated) {
+        user = userProbe.user;
+        if (projProbe.error != null) {
+          throw projProbe.error!;
+        }
+        projRes = projProbe.response!;
+      } else {
+        final userErr = userProbe.error;
+        if (userErr is DioException && userProbe.statusCode == null) {
+          throw userErr;
+        }
+        final code = userProbe.statusCode;
+        if (projProbe.response != null) {
+          throw RedmineAuthVerificationException(
+            issue: RedmineAuthVerificationIssue.anonymousFallback,
+            statusCode: code,
+          );
+        }
+        if (code == 403) {
+          throw const RedmineAuthVerificationException(
+            issue: RedmineAuthVerificationIssue.forbidden,
+            statusCode: 403,
+          );
+        }
+        if (code == 401) {
+          throw const RedmineAuthVerificationException(
+            issue: RedmineAuthVerificationIssue.unauthorized,
+            statusCode: 401,
+          );
+        }
+        if (userErr != null) {
+          throw userErr;
+        }
+        throw RedmineAuthVerificationException(
+          issue: RedmineAuthVerificationIssue.anonymousFallback,
+          statusCode: code,
+        );
+      }
+
+      final trackerFuture = _dio.get<Map<String, dynamic>>('/trackers.json');
+      final statusFuture = _dio.get<Map<String, dynamic>>('/issue_statuses.json');
+      final priorityFuture =
+          _dio.get<Map<String, dynamic>>('/enumerations/issue_priorities.json');
+      final cfFuture = _requestOptionalJson('/custom_fields.json');
+
+      final trackerRes = await trackerFuture;
+      final statusRes = await statusFuture;
+      final priorityRes = await priorityFuture;
+      final cfJson = await cfFuture;
+
+      return _buildMetadataFromResponses(
+        user: user,
+        projRes: projRes,
+        trackerRes: trackerRes,
+        statusRes: statusRes,
+        priorityRes: priorityRes,
+        cfJson: cfJson,
+      );
+    }
+
     final userFuture = _requestOptionalJson('/users/current.json');
     final projFuture = _dio.get<Map<String, dynamic>>(
       '/projects.json',
@@ -132,17 +203,75 @@ class RedmineApiClient {
     final cfFuture = _requestOptionalJson('/custom_fields.json');
 
     final userJson = await userFuture;
-    final projRes = await projFuture;
+    projRes = await projFuture;
     final trackerRes = await trackerFuture;
     final statusRes = await statusFuture;
     final priorityRes = await priorityFuture;
     final cfJson = await cfFuture;
 
     final userMap = userJson?['user'];
-    final user = userMap is Map<String, dynamic>
+    final parsedUser = userMap is Map<String, dynamic>
         ? RedmineUser.fromJson(userMap)
         : null;
+    user = (parsedUser != null && parsedUser.isAuthenticated) ? parsedUser : null;
 
+    return _buildMetadataFromResponses(
+      user: user,
+      projRes: projRes,
+      trackerRes: trackerRes,
+      statusRes: statusRes,
+      priorityRes: priorityRes,
+      cfJson: cfJson,
+    );
+  }
+
+  Future<({RedmineUser? user, int? statusCode, Object? error})>
+      _probeCurrentUser() async {
+    try {
+      final res = await _dio.get<dynamic>('/users/current.json');
+      final data = res.data;
+      if (data is Map<String, dynamic>) {
+        final userMap = data['user'];
+        if (userMap is Map<String, dynamic>) {
+          return (
+            user: RedmineUser.fromJson(userMap),
+            statusCode: res.statusCode,
+            error: null,
+          );
+        }
+      }
+      return (user: null, statusCode: res.statusCode, error: null);
+    } on DioException catch (e) {
+      return (user: null, statusCode: e.response?.statusCode, error: e);
+    } catch (e) {
+      return (user: null, statusCode: null, error: e);
+    }
+  }
+
+  Future<({Response<Map<String, dynamic>>? response, Object? error})>
+      _probeProjects() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/projects.json',
+        queryParameters: {
+          'limit': 100,
+          'include': 'trackers,issue_custom_fields',
+        },
+      );
+      return (response: res, error: null);
+    } catch (e) {
+      return (response: null, error: e);
+    }
+  }
+
+  Future<RedmineMetadata> _buildMetadataFromResponses({
+    required RedmineUser? user,
+    required Response<Map<String, dynamic>> projRes,
+    required Response<Map<String, dynamic>> trackerRes,
+    required Response<Map<String, dynamic>> statusRes,
+    required Response<Map<String, dynamic>> priorityRes,
+    required Map<String, dynamic>? cfJson,
+  }) async {
     final projects = ((projRes.data?['projects'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(RedmineProject.fromJson)

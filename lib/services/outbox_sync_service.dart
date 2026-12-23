@@ -104,8 +104,7 @@ class OutboxSyncService {
         );
       }
     } catch (err) {
-      final valErr = tryExtractRedmineValidationError(err);
-      final cleanMsg = valErr != null ? valErr.formattedMessage : err.toString();
+      final cleanMsg = extractStoredOutboxError(err);
       await db.upsertOutboxDraft(
         working.copyWith(
           status: OutboxStatus.failed,

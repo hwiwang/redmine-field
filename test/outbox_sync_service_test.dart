@@ -289,4 +289,67 @@ void main() {
     await sqliteDb.close();
     await tempDir.delete(recursive: true);
   });
+
+  test('OutboxSyncService stores compact HTTP 403 marker instead of raw DioException dump on upload 403', () async {
+    final tempDir = await Directory.systemTemp.createTemp('outbox_403_');
+    final photoFile = File(p.join(tempDir.path, 'site_403.jpg'));
+    await photoFile.writeAsBytes([1, 2, 3, 4]);
+
+    final sqliteDb = await databaseFactoryFfi.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 2,
+        onCreate: (db, _) => AppDatabase.createSchema(db),
+      ),
+    );
+    final appDb = AppDatabase(injectedDb: sqliteDb);
+
+    const server = ServerConnection(
+      id: 'srv403',
+      name: 'Redmine 7',
+      baseUrl: 'https://redmine7.test',
+      authType: ServerAuthType.basic,
+      username: 'admin',
+      password: 'secret',
+    );
+    await appDb.upsertServer(server);
+
+    final now = DateTime.now();
+    final draft = OutboxDraft(
+      id: 'd403',
+      serverId: 'srv403',
+      type: OutboxDraftType.create,
+      projectId: 1,
+      projectName: 'Fwd',
+      summary: '错了不是那个',
+      payload: {'project_id': 1, 'subject': '错了不是那个'},
+      photoPaths: [photoFile.path],
+      createdAt: now,
+      updatedAt: now,
+    );
+    await appDb.upsertOutboxDraft(draft);
+
+    final dio = Dio(BaseOptions(baseUrl: server.baseUrl))
+      ..httpClientAdapter = _MockUploadAdapter((opts) async {
+        return ResponseBody.fromString('Forbidden', 403);
+      });
+
+    final syncSvc = OutboxSyncService(
+      db: appDb,
+      clientFactory: (s) => RedmineApiClient(s, dioOverride: dio),
+    );
+
+    await expectLater(
+      syncSvc.syncSingleDraft(draft, server),
+      throwsA(isA<DioException>()),
+    );
+
+    final stored = await appDb.listOutboxDrafts();
+    expect(stored, hasLength(1));
+    expect(stored.first.status, OutboxStatus.failed);
+    expect(stored.first.errorMessage, 'HTTP 403');
+
+    await sqliteDb.close();
+    await tempDir.delete(recursive: true);
+  });
 }
